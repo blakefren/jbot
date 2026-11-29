@@ -59,6 +59,24 @@ class ReducerResult:
     transition: GuessTransition | PowerUpTransition | EndOfDayTransition
 
 
+class _DraftState:
+    """Copy-on-write view of daily state that copies each touched player once."""
+
+    def __init__(self, source: Mapping[str, DailyPlayerState]):
+        self.states: dict[str, DailyPlayerState] = dict(source)
+        self._copied: set[str] = set()
+
+    def writable(self, player_id: str) -> DailyPlayerState:
+        """Return this draft's private copy of a player, creating it if missing."""
+        if player_id not in self._copied:
+            current = self.states.get(player_id)
+            self.states[player_id] = (
+                deepcopy(current) if current is not None else DailyPlayerState()
+            )
+            self._copied.add(player_id)
+        return self.states[player_id]
+
+
 class DailyGameReducer:
     """Apply copy-on-write game transitions shared by live play and replay."""
 
@@ -74,12 +92,6 @@ class DailyGameReducer:
             config.get("JBOT_RETRO_STEAL_STREAK_COST", "5") or "5"
         )
 
-    @staticmethod
-    def _copy_state(
-        daily_state: Mapping[str, DailyPlayerState],
-    ) -> dict[str, DailyPlayerState]:
-        return deepcopy(dict(daily_state))
-
     def reduce_guess(
         self,
         daily_state: Mapping[str, DailyPlayerState],
@@ -92,33 +104,33 @@ class DailyGameReducer:
         allow_resting_correction: bool = False,
     ) -> ReducerResult:
         """Return the next state and effects for a submitted guess."""
-        next_state = self._copy_state(daily_state)
+        draft = _DraftState(daily_state)
         normalized_player_id = str(player_id)
-        state = next_state.setdefault(normalized_player_id, DailyPlayerState())
+        state = draft.writable(normalized_player_id)
         if submitted_guess_count is None:
             state.guesses_count += 1
         else:
             state.guesses_count = submitted_guess_count
 
         if state.is_correct or (state.is_resting and not allow_resting_correction):
-            return ReducerResult(next_state, GuessTransition(points_earned=0))
+            return ReducerResult(draft.states, GuessTransition(points_earned=0))
 
         if allow_resting_correction:
             state.is_resting = False
 
         transition = self._reduce_eligible_guess(
-            next_state,
+            draft,
             normalized_player_id,
             is_correct,
             points_earned,
             bonuses,
             pending_rest_multiplier,
         )
-        return ReducerResult(next_state, transition)
+        return ReducerResult(draft.states, transition)
 
     def _reduce_eligible_guess(
         self,
-        daily_state: dict[str, DailyPlayerState],
+        draft: _DraftState,
         player_id: str,
         is_correct: bool,
         points_earned: int,
@@ -126,13 +138,13 @@ class DailyGameReducer:
         pending_rest_multiplier: float,
     ) -> GuessTransition:
         """Apply the complete native reducer transition for an eligible guess."""
-        state = daily_state[player_id]
+        state = draft.writable(player_id)
 
         if not is_correct:
             attacker_id = state.jinxed_by
             penalty = 0
             if attacker_id:
-                attacker_state = daily_state.setdefault(attacker_id, DailyPlayerState())
+                attacker_state = draft.writable(attacker_id)
                 penalty = self.jinx_wrong_guess_penalty
                 attacker_state.score_earned -= penalty
                 attacker_state.jinx_penalty_total += penalty
@@ -158,9 +170,9 @@ class DailyGameReducer:
                 state.bonuses["rest"] = rest_bonus
 
         jinx_attacker_id = state.jinxed_by
-        jinx_transfer = self._resolve_jinx(daily_state, player_id)
+        jinx_transfer = self._resolve_jinx(draft, player_id)
         steal_thief_id = state.steal_attempt_by
-        steal_transfer = self._resolve_steal(daily_state, player_id)
+        steal_transfer = self._resolve_steal(draft, player_id)
 
         return GuessTransition(
             points_earned=points_earned + rest_bonus - jinx_transfer - steal_transfer,
@@ -172,15 +184,13 @@ class DailyGameReducer:
             steal_transfer=steal_transfer,
         )
 
-    def _resolve_jinx(
-        self, daily_state: dict[str, DailyPlayerState], target_id: str
-    ) -> int:
-        target_state = daily_state[target_id]
+    def _resolve_jinx(self, draft: _DraftState, target_id: str) -> int:
+        target_state = draft.writable(target_id)
         attacker_id = target_state.jinxed_by
         if not attacker_id:
             return 0
 
-        attacker_state = daily_state.setdefault(attacker_id, DailyPlayerState())
+        attacker_state = draft.writable(attacker_id)
         if attacker_state.jinx_target is None:
             return 0
 
@@ -193,10 +203,8 @@ class DailyGameReducer:
         attacker_state.jinx_target = None
         return share
 
-    def _resolve_steal(
-        self, daily_state: dict[str, DailyPlayerState], target_id: str
-    ) -> int:
-        target_state = daily_state[target_id]
+    def _resolve_steal(self, draft: _DraftState, target_id: str) -> int:
+        target_state = draft.writable(target_id)
         thief_id = target_state.steal_attempt_by
         if not thief_id:
             return 0
@@ -205,7 +213,7 @@ class DailyGameReducer:
         if stealable <= 0:
             return 0
 
-        thief_state = daily_state.setdefault(thief_id, DailyPlayerState())
+        thief_state = draft.writable(thief_id)
         stolen = round(stealable * thief_state.steal_ratio)
         if stolen > 0:
             target_state.score_earned -= stolen
@@ -220,7 +228,7 @@ class DailyGameReducer:
         initial_streak: int = 0,
     ) -> ReducerResult:
         """Return the next state and effects for a power-up event."""
-        next_state = self._copy_state(daily_state)
+        draft = _DraftState(daily_state)
         user_id = str(event.user_id)
         target_id = (
             str(event.target_user_id) if event.target_user_id is not None else None
@@ -230,22 +238,22 @@ class DailyGameReducer:
             event.powerup_type
             in {"jinx", "jinx_late", "jinx_preload", "steal", "steal_preload"}
             and target_id
-            and self._is_retaliation_blocked(next_state, user_id, target_id)
+            and self._is_retaliation_blocked(draft, user_id, target_id)
         ):
             return ReducerResult(
-                next_state,
+                draft.states,
                 PowerUpTransition(rejection_reason="retaliation_blocked"),
             )
 
         if event.powerup_type == "rest":
-            state = self._get_state(next_state, user_id)
+            state = self._get_state(draft, user_id)
             state.is_resting = True
             whiffed_jinx_id = state.jinxed_by
             whiffed_steal_id = state.steal_attempt_by
             state.jinxed_by = None
             state.steal_attempt_by = None
             return ReducerResult(
-                next_state,
+                draft.states,
                 PowerUpTransition(
                     pending_rest_multiplier_increment=self.rest_multiplier,
                     whiffed_jinx_id=whiffed_jinx_id,
@@ -254,9 +262,9 @@ class DailyGameReducer:
             )
 
         if event.powerup_type == "jinx" and target_id:
-            transfer, penalty = self._apply_jinx(next_state, user_id, target_id)
+            transfer, penalty = self._apply_jinx(draft, user_id, target_id)
             return ReducerResult(
-                next_state,
+                draft.states,
                 PowerUpTransition(
                     jinx_transfer=transfer,
                     jinx_wrong_guess_penalty=penalty,
@@ -264,10 +272,10 @@ class DailyGameReducer:
             )
 
         if event.powerup_type == "jinx_late" and target_id:
-            cost = self._strip_late_jinx_cost(next_state, user_id)
-            transfer, penalty = self._apply_jinx(next_state, user_id, target_id)
+            cost = self._strip_late_jinx_cost(draft, user_id)
+            transfer, penalty = self._apply_jinx(draft, user_id, target_id)
             return ReducerResult(
-                next_state,
+                draft.states,
                 PowerUpTransition(
                     jinx_cost=cost,
                     jinx_transfer=transfer,
@@ -276,15 +284,15 @@ class DailyGameReducer:
             )
 
         if event.powerup_type == "jinx_preload" and target_id:
-            self._apply_preload_jinx(next_state, user_id, target_id)
-            return ReducerResult(next_state, PowerUpTransition())
+            self._apply_preload_jinx(draft, user_id, target_id)
+            return ReducerResult(draft.states, PowerUpTransition())
 
         if event.powerup_type in {"steal", "steal_preload"} and target_id:
             deducted, transfer, bonus_delta = self._apply_steal(
-                next_state, user_id, target_id, initial_streak
+                draft, user_id, target_id, initial_streak
             )
             return ReducerResult(
-                next_state,
+                draft.states,
                 PowerUpTransition(
                     streak_deducted=deducted,
                     steal_transfer=transfer,
@@ -292,7 +300,7 @@ class DailyGameReducer:
                 ),
             )
 
-        return ReducerResult(next_state, PowerUpTransition())
+        return ReducerResult(draft.states, PowerUpTransition())
 
     def reduce_end_of_day(
         self,
@@ -304,7 +312,7 @@ class DailyGameReducer:
         already_awarded_crowd_wisdom: set[str] | None = None,
     ) -> ReducerResult:
         """Settle streaks and Crowd Wisdom from one deterministic daily snapshot."""
-        next_state = self._copy_state(daily_state)
+        next_state = deepcopy(dict(daily_state))
         previous_keepers = prev_streak_keepers or set()
         transition = EndOfDayTransition()
 
@@ -378,28 +386,26 @@ class DailyGameReducer:
         return state is not None and str(target_id) in state.attacked_by
 
     @staticmethod
-    def _get_state(
-        daily_state: dict[str, DailyPlayerState], player_id: str
-    ) -> DailyPlayerState:
-        return daily_state.setdefault(player_id, DailyPlayerState())
+    def _get_state(draft: _DraftState, player_id: str) -> DailyPlayerState:
+        return draft.writable(player_id)
 
     def _is_retaliation_blocked(
         self,
-        daily_state: dict[str, DailyPlayerState],
+        draft: _DraftState,
         attacker_id: str,
         target_id: str,
     ) -> bool:
-        attacker_state = self._get_state(daily_state, attacker_id)
+        attacker_state = self._get_state(draft, attacker_id)
         return target_id in attacker_state.attacked_by
 
     def _apply_jinx(
         self,
-        daily_state: dict[str, DailyPlayerState],
+        draft: _DraftState,
         attacker_id: str,
         target_id: str,
     ) -> tuple[int, int]:
-        attacker_state = self._get_state(daily_state, attacker_id)
-        target_state = self._get_state(daily_state, target_id)
+        attacker_state = self._get_state(draft, attacker_id)
+        target_state = self._get_state(draft, target_id)
         attacker_state.silenced = True
         attacker_state.jinx_target = target_id
         target_state.jinxed_by = attacker_id
@@ -426,21 +432,19 @@ class DailyGameReducer:
 
     def _apply_preload_jinx(
         self,
-        daily_state: dict[str, DailyPlayerState],
+        draft: _DraftState,
         attacker_id: str,
         target_id: str,
     ) -> None:
-        attacker_state = self._get_state(daily_state, attacker_id)
-        target_state = self._get_state(daily_state, target_id)
+        attacker_state = self._get_state(draft, attacker_id)
+        target_state = self._get_state(draft, target_id)
         attacker_state.silenced = True
         attacker_state.jinx_target = target_id
         target_state.jinxed_by = attacker_id
         target_state.attacked_by.add(attacker_id)
 
-    def _strip_late_jinx_cost(
-        self, daily_state: dict[str, DailyPlayerState], player_id: str
-    ) -> int:
-        state = self._get_state(daily_state, player_id)
+    def _strip_late_jinx_cost(self, draft: _DraftState, player_id: str) -> int:
+        state = self._get_state(draft, player_id)
         before_hint = state.bonuses.pop("before_hint", 0)
         fastest = sum(
             state.bonuses.pop(key)
@@ -454,13 +458,13 @@ class DailyGameReducer:
 
     def _apply_steal(
         self,
-        daily_state: dict[str, DailyPlayerState],
+        draft: _DraftState,
         thief_id: str,
         target_id: str,
         initial_streak: int,
     ) -> tuple[int, int, int]:
-        thief_state = self._get_state(daily_state, thief_id)
-        target_state = self._get_state(daily_state, target_id)
+        thief_state = self._get_state(draft, thief_id)
+        target_state = self._get_state(draft, target_id)
         cost = (
             self.retro_steal_streak_cost
             if target_state.is_correct

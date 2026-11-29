@@ -291,6 +291,8 @@ class PowerUpManager(BaseManager):
             if current_player_state is None:
                 self.daily_state[player_id] = next_player_state
                 continue
+            if current_player_state is next_player_state:
+                continue
             current_player_state.__dict__.clear()
             current_player_state.__dict__.update(next_player_state.__dict__)
 
