@@ -152,6 +152,26 @@ class TestScoreCalculator(unittest.TestCase):
         self.assertEqual(points, 125)  # 100 + 25
         self.assertEqual(bonuses["streak"], 25)
 
+    def test_streak_bonus_uncapped_with_high_cap(self):
+        """A very high JBOT_BONUS_STREAK_CAP leaves streak bonuses effectively uncapped."""
+        original = self.config.get.side_effect
+
+        def high_cap(key, default=None):
+            return 999 if key == "JBOT_BONUS_STREAK_CAP" else original(key, default)
+
+        self.config.get.side_effect = high_cap
+        calculator = ScoreCalculator(self.config)
+
+        points, bonuses, _ = calculator.calculate_points(
+            question_value=100,
+            guesses_count=4,
+            is_before_hint=False,
+            answer_rank=0,
+            streak_length=30,
+        )
+        self.assertEqual(bonuses["streak"], 150)
+        self.assertEqual(points, 250)
+
     def test_all_bonuses(self):
         points, bonuses, _ = self.calculator.calculate_points(
             question_value=100,

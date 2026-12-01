@@ -41,18 +41,18 @@ Bonus              Pts      Condition
 🥇 First correct   +10      First player correct today
 🥈 Second correct   +5
 🥉 Third correct    +1
-🔥 Streak        +5–25      +5 per streak day, capped at +25 (5+ days)
+🔥 Streak        +5/day     +5 per streak day (starting at a 2-day streak), no daily cap
 💡 Crowd Wisdom  +0–100%*   End-of-day multiplier on your daily points for niche solves
 ```
 
-A perfect round — first try, before the hint, first correct, with a 5+ day streak — adds **+65** on top of the base.
+A perfect round — first try, before the hint, first correct, with a 5-day streak — adds **+65** on top of the base, and long streaks keep growing it.
 * Crowd Wisdom only applies when not everyone solves (at least one wrong/rest), starts at +100% for a sole solver, and decays as more players solve.
 
 ---
 
 ## 🔥 Streaks
 
-Answering correctly every day builds a streak. **Miss a day and your streak resets to 0.** Your streak adds +5 pts per day (max +25), so a 5-day streak is worth as much as a try bonus.
+Answering correctly every day builds a streak. **Miss a day and your streak resets to 0.** Your streak adds +5 pts per day with no cap, so a long streak becomes one of your biggest daily bonuses.
 
 > Streaks are tracked separately from score — even a late, no-bonus correct answer keeps your streak alive. If you don't know the answer, `/power rest` freezes your streak instead of losing it.
 
@@ -60,7 +60,7 @@ Answering correctly every day builds a streak. **Miss a day and your streak rese
 
 ## ⚡ Power-ups
 
-You get **one attack power-up per day** (jinx or steal). **Rest is independent** and can be used alongside an attack power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question.
+You get **one attack power-up per day** (currently just jinx; steal is temporarily unavailable). **Rest is independent** and can be used alongside an attack power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question.
 
 ---
 
@@ -74,11 +74,11 @@ You get **one attack power-up per day** (jinx or steal). **Rest is independent**
 - 3 rest days = ×1.6 (60% bonus)
 - etc.
 
-The bonus applies to your **entire score** (base + all bonuses) on the next day you answer correctly, then resets.
+The bonus applies to your **entire score** (base + all bonuses) on the next day you answer correctly, then resets. The extra points from the rest bonus are **immune to jinx** — a jinx never takes a share of them.
 
-**Rest is independent:** You can rest AND use an attack power-up (jinx or steal) on the same day.
+**Rest is independent:** You can rest AND use an attack power-up on the same day.
 
-> Resting makes you untargetable — any jinx or steal queued for you will whiff.
+> Resting makes you untargetable — any jinx queued for you will whiff.
 
 ---
 
@@ -93,35 +93,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 - **Target hasn't answered yet** — the transfer fires when *they* answer.
 - **Target already answered** — you immediately receive **25%** of their score earned.
 
-> Streak bonuses are **not** transferable by jinx — only the target's total earned score is shared.
-
----
-
-### 💰 `/power steal @player`
-
-**Cost:** **2 streak days** deducted from your own streak.
-**Effect:** Steal your target's bonuses (try + before-hint + fastest + rest multiplier) when they answer. Their base question value and streak bonus are not stolen.
-
-**Timing matters:**
-- **Target hasn't answered yet** — bonuses transfer when they answer.
-- **Target already answered** — costs **4 streak days** and transfers immediately.
-
-**Partial steals:** If you have fewer streak days than the cost, you'll steal a proportional share of their bonuses (e.g. 1 day instead of 2 = ~50% of bonuses).
-
----
-
-### ⚡ Jinx vs. Steal — at a glance
-
-```
-                   Jinx                       Steal
-───────────────────────────────────────────────────────────────
-Your cost          Silenced until hint         2–4 streak days
-What you take      25% of target's score       Target's try/hint/speed/rest bonuses
-Downside           −5 pts per target wrong     Streak cost even if whiff
-Retroactive?       Yes (25% immediately)       Yes (costs more)
-Overnight OK?      Yes                         Yes
-Whiffs on rest?    Yes                         Yes (streak cost still applies)
-```
+> Streak bonuses are shared by jinx like the rest of the target's earned score, but the **rest bonus is not** — it stays with the target.
 
 ---
 
@@ -133,7 +105,6 @@ Whiffs on rest?    Yes                         Yes (streak cost still applies)
 /game profile          Your personal stats and accuracy
 /power rest            Skip today, freeze streak, earn ×1.2 tomorrow
 /power jinx @...       Silence yourself; siphon 25% of their score (−5 per wrong guess)
-/power steal @...      Pay streak days; steal their bonuses
 ```
 
 ---

@@ -194,17 +194,19 @@ class DailyGameReducer:
         if attacker_state.jinx_target is None:
             return 0
 
-        earned_only = target_state.score_earned - target_state.score_stolen
-        # Exclude rest bonus from jinx theft
-        rest_bonus = target_state.bonuses.get("rest", 0)
-        eligible = earned_only - rest_bonus
-        share = int(eligible * self.jinx_share_ratio)
+        share = self._jinx_share(target_state)
         if share > 0:
             target_state.score_earned -= share
             attacker_state.score_earned += share
             attacker_state.score_stolen += share
         attacker_state.jinx_target = None
         return share
+
+    def _jinx_share(self, target_state: DailyPlayerState) -> int:
+        """Points a jinx takes from the target; rest-multiplier bonus is immune."""
+        earned_only = target_state.score_earned - target_state.score_stolen
+        eligible = earned_only - target_state.bonuses.get("rest", 0)
+        return max(0, int(eligible * self.jinx_share_ratio))
 
     def _resolve_steal(self, draft: _DraftState, target_id: str) -> int:
         target_state = draft.writable(target_id)
@@ -417,8 +419,7 @@ class DailyGameReducer:
         if not target_state.is_correct:
             return 0, 0
 
-        earned_only = target_state.score_earned - target_state.score_stolen
-        transfer = int(earned_only * self.jinx_share_ratio)
+        transfer = self._jinx_share(target_state)
         if transfer > 0:
             target_state.score_earned -= transfer
             attacker_state.score_earned += transfer

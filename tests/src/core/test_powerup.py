@@ -311,6 +311,28 @@ class TestJinxBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["1"].score, 125)
         self.assertEqual(self.players["2"].score, 95)
 
+    def test_retroactive_jinx_excludes_rest_bonus(self):
+        """A retroactive jinx also leaves the target's rest bonus untouched."""
+        config = _make_config(jinx_share_ratio=0.25)
+        manager = PowerUpManager(self.player_manager, self.data_manager, config)
+        self.data_manager.update_lifetime_stats("2", pending_rest_multiplier=0.2)
+        manager.on_guess(
+            GuessContext(
+                2,
+                "P2",
+                "ans",
+                True,
+                points_earned=100,
+                bonus_values={},
+                question_id=self.qid,
+            )
+        )
+
+        manager.jinx("1", "2", self.qid)
+
+        self.assertEqual(self.players["1"].score, 125)
+        self.assertEqual(self.players["2"].score, 95)
+
     def test_retroactive_jinx_charges_prior_wrong_guesses(self):
         """A retroactive jinx charges five points for each prior wrong target guess."""
         config = _make_config(jinx_share_ratio=0.25)

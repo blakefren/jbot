@@ -46,8 +46,9 @@ REST_MULTIPLIER = float(config.get("JBOT_REST_MULTIPLIER", "0.2"))
 STREAK_CAP_DAYS = int(config.get("JBOT_BONUS_STREAK_CAP")) // int(
     config.get("JBOT_BONUS_STREAK_PER_DAY")
 )
-# Steal streak penalty.
-STEAL_STREAK_COST = int(config.get("JBOT_STEAL_STREAK_COST"))
+# Steal streak penalty. Removed from .env.template with the steal UI; the reducer's
+# default is used unless the environment still provides a value.
+STEAL_STREAK_COST = int(config.get("JBOT_STEAL_STREAK_COST", "3"))
 
 # --- Strategies ---
 
