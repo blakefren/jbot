@@ -287,8 +287,8 @@ class TestJinxBehavior(_PowerUpManagerTests):
         self.assertIn("already been jinxed", str(cm.exception))
         self.assertEqual(self.stack.usages(), [("1", "jinx", "2", self.qid)])
 
-    def test_jinx_share_includes_live_rest_bonus(self):
-        """Live jinx uses the target's full post-rest score."""
+    def test_jinx_share_excludes_rest_bonus(self):
+        """Live jinx excludes the target's rest bonus from theft."""
         config = _make_config(jinx_share_ratio=0.25)
         manager = PowerUpManager(self.player_manager, self.data_manager, config)
         self.data_manager.update_lifetime_stats("2", pending_rest_multiplier=0.2)
@@ -306,8 +306,10 @@ class TestJinxBehavior(_PowerUpManagerTests):
             )
         )
 
-        self.assertEqual(self.players["1"].score, 130)
-        self.assertEqual(self.players["2"].score, 90)
+        # P2 earns 100 + 20 (rest bonus) = 120, but jinx only takes 25% of 100 = 25
+        # So P1 gets 25, P2 ends with 95
+        self.assertEqual(self.players["1"].score, 125)
+        self.assertEqual(self.players["2"].score, 95)
 
     def test_retroactive_jinx_charges_prior_wrong_guesses(self):
         """A retroactive jinx charges five points for each prior wrong target guess."""

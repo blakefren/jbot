@@ -726,6 +726,7 @@ class GameActionView(discord.ui.View):
         label="Steal",
         style=discord.ButtonStyle.secondary,
         custom_id="trivia:steal",
+        disabled=True,
     )
     async def steal_button(
         self, interaction: discord.Interaction, button: discord.ui.Button

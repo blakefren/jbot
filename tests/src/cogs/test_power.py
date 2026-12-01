@@ -97,30 +97,6 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("4", private_call.args[0])
 
-    async def test_steal_forward_is_ephemeral(self):
-        await self.cog.steal.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "steal", "456")])
-        self.assertEqual(self.powerups.daily_state["456"].steal_attempt_by, "123")
-        self.bot.send_message.assert_awaited_once()
-        args, kwargs = self._sent()
-        self.assertIs(kwargs["ephemeral"], True)
-
-    async def test_steal_target_already_answered_is_public(self):
-        self._target_answers()
-        target_score = self.player_manager.get_player("456").score
-
-        await self.cog.steal.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "steal", "456")])
-        self.assertGreater(self.player_manager.get_player("123").score, 0)
-        self.assertLess(self.player_manager.get_player("456").score, target_score)
-        self.assertLess(self.player_manager.get_player("123").answer_streak, 8)
-        self.bot.send_message.assert_awaited_once()
-        args, kwargs = self._sent()
-        self.assertIsInstance(args[0], PowerUpOutcome)
-        self.assertIs(kwargs["ephemeral"], False)
-
     async def test_jinx_error_is_ephemeral(self):
         """PowerUpError from jinx is sent back as an ephemeral reply."""
         await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
@@ -129,20 +105,6 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
 
         self.assertEqual(self._usages(), [("123", "jinx", "456")])
-        self.bot.send_message.assert_awaited_once_with(
-            "You have already used an attack power-up today.",
-            interaction=self.ctx.interaction,
-            ephemeral=True,
-        )
-
-    async def test_steal_error_is_ephemeral(self):
-        """PowerUpError from steal is sent back as an ephemeral reply."""
-        await self.cog.steal.callback(self.cog, self.ctx, target=self.target_member)
-        self.bot.send_message.reset_mock()
-
-        await self.cog.steal.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "steal", "456")])
         self.bot.send_message.assert_awaited_once_with(
             "You have already used an attack power-up today.",
             interaction=self.ctx.interaction,

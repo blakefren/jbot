@@ -18,7 +18,7 @@ class Power(commands.Cog):
 
     @power.command(
         name="jinx",
-        description="Steal a target's streak bonus — but you can't answer until the hint.",
+        description="Steal points from a target player.",
     )
     async def jinx(self, ctx: commands.Context, target: discord.Member):
         manager = self._get_manager()
@@ -70,28 +70,6 @@ class Power(commands.Cog):
                     await ctx.channel.send(public_msg)
                     await ctx.author.send(private_msg)
             except Exception as e:
-                await self.bot.send_message(
-                    str(e), interaction=ctx.interaction, ephemeral=True
-                )
-
-    @power.command(
-        name="steal",
-        description="Steal bonuses from a target, but lose streak days.",
-    )
-    async def steal(self, ctx: commands.Context, target: discord.Member):
-        manager = self._get_manager()
-        if manager:
-            try:
-                target_id = str(target.id)
-                result = manager.steal(
-                    str(ctx.author.id), target_id, self.bot.game.daily_question_id
-                )
-                await self.bot.send_message(
-                    result,
-                    interaction=ctx.interaction,
-                    ephemeral=not getattr(result, "public", False),
-                )
-            except PowerUpError as e:
                 await self.bot.send_message(
                     str(e), interaction=ctx.interaction, ephemeral=True
                 )

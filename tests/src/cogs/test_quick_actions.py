@@ -251,20 +251,9 @@ class TestGameActionView(QuickActionTestCase):
             interaction.response.send_message.call_args.args[0],
         )
 
-    async def test_steal_button_shows_selection(self):
-        """Test steal button shows player selection view."""
-        interaction = make_interaction(123)
-
-        await self._button("trivia:steal").callback(interaction)
-
-        interaction.response.send_message.assert_called_once()
-        view = interaction.response.send_message.call_args.kwargs["view"]
-        self.assertIsInstance(view, StealSelectView)
-        self.assertEqual([option.value for option in view.select.options], ["456"])
-
     async def test_attack_buttons_block_after_attack_used(self):
         self.powerups.jinx("123", "456", self.game.daily_question_id)
-        for custom_id in ("trivia:jinx", "trivia:steal"):
+        for custom_id in ("trivia:jinx",):
             with self.subTest(custom_id=custom_id):
                 interaction = make_interaction(123)
 

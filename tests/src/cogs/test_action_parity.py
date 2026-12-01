@@ -229,13 +229,13 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         finally:
             db.close()
 
-    async def test_jinx_and_steal_slash_and_button_outcomes_match(self):
-        for action in ("jinx", "steal"):
-            for target_answered in (False, True):
-                with self.subTest(action=action, target_answered=target_answered):
-                    slash = await self._run_power("slash", action, target_answered)
-                    button = await self._run_power("button", action, target_answered)
-                    self.assertEqual(button, slash)
+    async def test_jinx_slash_and_button_outcomes_match(self):
+        action = "jinx"
+        for target_answered in (False, True):
+            with self.subTest(action=action, target_answered=target_answered):
+                slash = await self._run_power("slash", action, target_answered)
+                button = await self._run_power("button", action, target_answered)
+                self.assertEqual(button, slash)
 
     async def test_rest_slash_and_button_outcomes_match(self):
         slash = await self._run_power("slash", "rest", False)

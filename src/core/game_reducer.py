@@ -195,7 +195,10 @@ class DailyGameReducer:
             return 0
 
         earned_only = target_state.score_earned - target_state.score_stolen
-        share = int(earned_only * self.jinx_share_ratio)
+        # Exclude rest bonus from jinx theft
+        rest_bonus = target_state.bonuses.get("rest", 0)
+        eligible = earned_only - rest_bonus
+        share = int(eligible * self.jinx_share_ratio)
         if share > 0:
             target_state.score_earned -= share
             attacker_state.score_earned += share
