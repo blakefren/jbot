@@ -82,16 +82,17 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 
 ---
 
-### 🤐 `/power jinx @player`
+### 🥶 `/power jinx @player`
 
-**Cost:** You are **silenced until 7 PM** — you can't answer before the hint drops. (Rest can still be used while silenced.)
+**Cost:** **2 streak days**, paid immediately. You need a streak of at least 2. If you've already answered today, your streak bonus is recalculated for the shorter streak. You are **not** silenced — you can answer as normal.
 **Effect:** Parasitically link yourself to your target. When your **target answers correctly**, you siphon **25%** of their total score earned for the day.
 
-**But beware:** Every time your target guesses **incorrectly**, you lose **5 points**. Jinxing a sloppy guesser can cost you.
+**Refund:** If your target doesn't solve the question today (they miss it or rest), you get **1 streak day back** at the end of the day.
 
 **Timing matters:**
 - **Target hasn't answered yet** — the transfer fires when *they* answer.
 - **Target already answered** — you immediately receive **25%** of their score earned.
+- **Overnight** — a queued jinx pays its streak cost when the next question starts.
 
 > Streak bonuses are shared by jinx like the rest of the target's earned score, but the **rest bonus is not** — it stays with the target.
 
@@ -104,7 +105,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 /game status           Time until next event; your score & streak
 /game profile          Your personal stats and accuracy
 /power rest            Skip today, freeze streak, earn ×1.2 tomorrow
-/power jinx @...       Silence yourself; siphon 25% of their score (−5 per wrong guess)
+/power jinx @...       Pay 2 streak days; siphon 25% of their score
 ```
 
 ---

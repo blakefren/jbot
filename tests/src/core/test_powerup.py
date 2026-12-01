@@ -8,11 +8,11 @@ streaks, pending rest multipliers and powerup_usage rows.
 Tests are organised by feature area so each class has a single, clear concern:
 
     TestRestBehavior              - REST: freeze streak, multiplier, cancel attacks
-    TestJinxBehavior              - JINX forward (early-attacker) mechanics
+    TestJinxBehavior              - JINX mechanics: streak cost, share, no silence
     TestStealBehavior             - STEAL forward (early-attacker) mechanics
     TestGuards                    - Blocking rules: one per day, invalid players,
                                     duplicate targets, overnight vs. active question
-    TestCanAnswer                 - Silence gating (jinxed players)
+    TestCanAnswer                 - Answer gating (resting only)
     TestDailyStateManagement      - State reset and simulator-state restore
     TestStealEnforcementAndScaling - Zero-streak rejection and partial-steal scaling
                                      (owns its own fixture with different players)
@@ -137,12 +137,13 @@ class TestRestBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["1"].score, 135)
         self.assertTrue(any("+35" in message for message in messages))
 
-    def test_rest_does_not_lift_attacker_silence(self):
-        """When a jinx is cancelled by the target resting, the attacker remains silenced."""
+    def test_rest_jinx_cost_not_refunded_immediately(self):
+        """A jinx cancelled by the target resting keeps its cost until end-of-day refund."""
         self.manager.jinx("1", "2", self.qid)
         self.manager.rest("2", self.qid, "Ans")
         self.assertIsNone(self.manager._get_daily_state("2").jinxed_by)
-        self.assertTrue(self.manager._get_daily_state("1").silenced)
+        self.assertEqual(self.players["1"].answer_streak, 1)
+        self.assertEqual(self.manager._get_daily_state("1").jinx_target, "2")
 
     def test_rest_steal_cost_not_refunded(self):
         """When a steal is cancelled by the target resting, the thief's streak is not restored."""
@@ -158,12 +159,27 @@ class TestRestBehavior(_PowerUpManagerTests):
 
 
 class TestJinxBehavior(_PowerUpManagerTests):
-    """JINX parasitic mechanics: silence attacker, siphon share of target's points when both answer."""
+    """JINX mechanics: attacker pays streak days, siphons a share of the target's points."""
 
-    def test_jinx_silences_attacker(self):
-        """Activating jinx silences the attacker until the hint is sent."""
+    def test_jinx_pays_streak_cost_and_does_not_silence(self):
+        """Activating jinx persists the 2-day streak cost and leaves the attacker free to answer."""
         self.manager.jinx("1", "2", self.qid)
-        self.assertTrue(self.manager._get_daily_state("1").silenced)
+        self.assertEqual(self.players["1"].answer_streak, 1)
+        self.assertTrue(self.manager.can_answer("1")[0])
+
+    def test_jinx_requires_enough_streak(self):
+        """An attacker below the jinx streak cost cannot jinx and nothing is logged."""
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.jinx("3", "2", self.qid)
+        self.assertIn("2 streak days", str(cm.exception))
+        self.assertEqual(self.players["3"].answer_streak, 0)
+        self.assertEqual(self.stack.usages(), [])
+
+    def test_jinx_streak_cost_never_goes_below_zero(self):
+        """A streak exactly equal to the cost is spent down to zero."""
+        self.data_manager.update_lifetime_stats("3", answer_streak=2)
+        self.manager.jinx("3", "2", self.qid)
+        self.assertEqual(self.players["3"].answer_streak, 0)
 
     def test_jinx_marks_target(self):
         """Activating jinx records jinxed_by on the target."""
@@ -215,27 +231,16 @@ class TestJinxBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["1"].score, 100)
         self.assertEqual(self.players["2"].score, 100)
 
-    def test_jinx_wrong_guess_penalty(self):
-        """Each wrong guess by the target costs the attacker penalty points; no per-guess message."""
-        self.manager.jinx("1", "2", self.qid)
-        wrong_ctx = GuessContext(2, "P2", "wrong", False, points_earned=0)
-        msgs = self.manager.on_guess(wrong_ctx)
-        self.assertEqual(self.players["1"].score, 95)  # -5 penalty
-        # State mutation: score_earned on attacker's daily state also decremented
-        self.assertEqual(self.manager._get_daily_state("1").score_earned, -5)
-        # No per-guess public message; penalty is summarised at resolution time
-        self.assertEqual(msgs, [])
-
-    def test_jinx_wrong_guess_penalty_accumulates(self):
-        """Multiple wrong guesses by the target accumulate penalty."""
+    def test_jinx_no_wrong_guess_penalty(self):
+        """Wrong guesses by the target no longer cost the attacker points."""
         self.manager.jinx("1", "2", self.qid)
         for _ in range(3):
-            self.manager.on_guess(
+            msgs = self.manager.on_guess(
                 GuessContext(2, "P2", "wrong", False, points_earned=0)
             )
-        self.assertEqual(self.players["1"].score, 85)  # -5 * 3 = -15
-        # Penalty total tracked on attacker's state
-        self.assertEqual(self.manager._get_daily_state("1").jinx_penalty_total, 15)
+            self.assertEqual(msgs, [])
+        self.assertEqual(self.players["1"].score, 100)
+        self.assertEqual(self.manager._get_daily_state("1").score_earned, 0)
 
     def test_jinx_streak_bonus_kept_by_target(self):
         """New jinx no longer steals the target's streak bonus - it stays with the target."""
@@ -262,30 +267,16 @@ class TestJinxBehavior(_PowerUpManagerTests):
         )
         self.assertTrue(any("25" in m for m in msgs))
 
-    def test_jinx_resolution_message_includes_penalty_summary(self):
-        """Resolution message includes a summary of wrong-guess penalties accumulated."""
-        self.manager.jinx("1", "2", self.qid)
-        # Two wrong guesses by target (2 x 5 = 10 pts penalty)
-        for _ in range(2):
-            self.manager.on_guess(
-                GuessContext(2, "P2", "wrong", False, points_earned=0)
-            )
-        # Target answers correctly
-        msgs = self.manager.on_guess(
-            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
-        )
-        resolution_msg = " ".join(msgs)
-        self.assertIn("10", resolution_msg)  # penalty total
-        self.assertIn("2 wrong guesses", resolution_msg)
-
     def test_duplicate_jinx_on_same_target_blocked(self):
         """A second jinx on the same target is blocked and the attempt is not logged."""
+        self.data_manager.update_lifetime_stats("3", answer_streak=4)
         self.manager.jinx("1", "2", self.qid)
         self.assertEqual(len(self.stack.usages()), 1)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.jinx("3", "2", self.qid)
         self.assertIn("already been jinxed", str(cm.exception))
         self.assertEqual(self.stack.usages(), [("1", "jinx", "2", self.qid)])
+        self.assertEqual(self.players["3"].answer_streak, 4)
 
     def test_jinx_share_excludes_rest_bonus(self):
         """Live jinx excludes the target's rest bonus from theft."""
@@ -333,8 +324,8 @@ class TestJinxBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["1"].score, 125)
         self.assertEqual(self.players["2"].score, 95)
 
-    def test_retroactive_jinx_charges_prior_wrong_guesses(self):
-        """A retroactive jinx charges five points for each prior wrong target guess."""
+    def test_retroactive_jinx_ignores_prior_wrong_guesses(self):
+        """A retroactive jinx takes 25% and no longer charges for prior wrong guesses."""
         config = _make_config(jinx_share_ratio=0.25)
         manager = PowerUpManager(self.player_manager, self.data_manager, config)
         target = manager._get_daily_state("2")
@@ -343,44 +334,37 @@ class TestJinxBehavior(_PowerUpManagerTests):
         target.guesses_count = 3
         manager.jinx("1", "2", self.qid)
 
-        self.assertEqual(self.players["1"].score, 115)
+        self.assertEqual(self.players["1"].score, 125)
         self.assertEqual(self.players["2"].score, 75)
+        self.assertEqual(self.players["1"].answer_streak, 1)
 
-    def test_retroactive_jinx_message_reports_prior_wrong_guesses(self):
-        """Retroactive jinx reports penalties already charged for prior wrong guesses."""
-        config = _make_config(jinx_share_ratio=0.25)
-        manager = PowerUpManager(self.player_manager, self.data_manager, config)
-        target = manager._get_daily_state("2")
+    def test_retroactive_jinx_message_reports_transfer_and_cost(self):
+        """Retroactive jinx message names the target, the siphoned points and the cost."""
+        target = self.manager._get_daily_state("2")
         target.is_correct = True
         target.score_earned = 100
-        target.guesses_count = 3
 
-        message = manager.jinx("1", "2", self.qid)
+        message = self.manager.jinx("1", "2", self.qid)
 
-        self.assertIn("10 pts", message)
-        self.assertIn("2 wrong guesses", message)
+        self.assertIn("<@2>", message)
+        self.assertIn("25 pts", message)
+        self.assertIn("2 streak days", message)
 
-    def test_late_retroactive_jinx_message_reports_prior_wrong_guesses(self):
-        """Late retroactive jinx reports penalties already charged for prior wrong guesses."""
-        config = _make_config(jinx_share_ratio=0.25)
-        manager = PowerUpManager(self.player_manager, self.data_manager, config)
+    def test_late_retroactive_jinx_logs_late_usage(self):
+        """A jinx by an attacker who already answered is logged as jinx_late."""
         self.stack.mark_answered_today("1")
-        target = manager._get_daily_state("2")
+        target = self.manager._get_daily_state("2")
         target.is_correct = True
         target.score_earned = 100
-        target.guesses_count = 3
 
-        message = manager.jinx("1", "2", self.qid)
+        self.manager.jinx("1", "2", self.qid)
 
-        self.assertIn("10 pts", message)
-        self.assertIn("2 wrong guesses", message)
         self.assertEqual(self.stack.usages()[-1], ("1", "jinx_late", "2", self.qid))
 
     def test_jinx_early_forward_target_never_answers(self):
-        """Early-forward jinx: target never answers. Attacker silenced, no transfer."""
+        """Early-forward jinx: target never answers, so no points move and the cost stands."""
         self.manager.jinx("1", "2", self.qid)
-        self.assertTrue(self.manager._get_daily_state("1").silenced)
-        # Day ends without target answering - no score changes for either player
+        self.assertEqual(self.players["1"].answer_streak, 1)
         self.assertEqual(self.players["1"].score, 100)
         self.assertEqual(self.players["2"].score, 100)
 
@@ -500,7 +484,7 @@ class TestGuards(_PowerUpManagerTests):
         with self.assertRaises(PowerUpError) as cm:
             self.manager.steal("1", "3", self.qid)
         self.assertIn("already used an attack power-up today", str(cm.exception))
-        self.assertEqual(self.players["1"].answer_streak, 3)
+        self.assertEqual(self.players["1"].answer_streak, 1)
 
     def test_jinx_blocked_after_steal(self):
         """A player who already stole cannot then jinx."""
@@ -634,20 +618,19 @@ class TestGuards(_PowerUpManagerTests):
 
 
 class TestCanAnswer(_PowerUpManagerTests):
-    """Silence gating: jinxed players are blocked from answering until the hint is sent."""
+    """Answer gating: only resting blocks answers; jinx no longer silences."""
 
-    def test_silenced_player_blocked_before_hint(self):
-        """A silenced player cannot answer while the hint has not yet been sent."""
-        self.manager._get_daily_state("1").silenced = True
+    def test_jinx_attacker_can_answer_before_hint(self):
+        """The jinx attacker is free to answer before the hint is sent."""
+        self.manager.jinx("1", "2", self.qid)
         can_answer, reason = self.manager.can_answer("1", hint_sent=False)
-        self.assertFalse(can_answer)
-        self.assertIn("Jinxed", reason)
-
-    def test_silenced_player_unblocked_after_hint(self):
-        """A silenced player can answer once the hint has been sent."""
-        self.manager._get_daily_state("1").silenced = True
-        can_answer, _ = self.manager.can_answer("1", hint_sent=True)
         self.assertTrue(can_answer)
+        self.assertEqual(reason, "")
+
+    def test_jinxed_target_can_answer(self):
+        """The jinx target is not blocked from answering."""
+        self.manager.jinx("1", "2", self.qid)
+        self.assertTrue(self.manager.can_answer("2")[0])
 
     def test_on_guess_correct_returns_list(self):
         msgs = self.manager.on_guess(
@@ -756,15 +739,15 @@ class TestDailyStateManagement(_PowerUpManagerTests):
         self.assertEqual(self.manager._get_daily_state("1").guesses_count, 4)
 
     def test_reset_clears_all_state(self):
-        """reset_daily_state clears silenced, attack_powerup_used_today, and jinxed_by."""
+        """reset_daily_state clears jinx_target, attack_powerup_used_today, and jinxed_by."""
         self.manager.jinx("1", "2", self.qid)
-        self.assertTrue(self.manager._get_daily_state("1").silenced)
+        self.assertEqual(self.manager._get_daily_state("1").jinx_target, "2")
         self.assertTrue(self.manager._get_daily_state("1").attack_powerup_used_today)
 
         self.manager.reset_daily_state()
 
         state = self.manager._get_daily_state("1")
-        self.assertFalse(state.silenced)
+        self.assertIsNone(state.jinx_target)
         self.assertFalse(state.attack_powerup_used_today)
         self.assertIsNone(state.jinxed_by)
 
@@ -780,9 +763,9 @@ class TestDailyStateManagement(_PowerUpManagerTests):
         self.assertEqual(state.score_earned, 100)
         self.assertEqual(state.bonuses, {"first_try": 20})
 
-    def test_restore_attack_powerup_used_when_silenced(self):
-        """attack_powerup_used_today is True when the restored state has silenced=True (jinx attacker)."""
-        simulated = DailyPlayerState(silenced=True)
+    def test_restore_attack_powerup_used_when_jinxing(self):
+        """attack_powerup_used_today is True when the restored state has jinx_target set (jinx attacker)."""
+        simulated = DailyPlayerState(jinx_target="p2")
         self.manager.restore_daily_state("p1", simulated)
         self.assertTrue(self.manager._get_daily_state("p1").attack_powerup_used_today)
 
@@ -1043,11 +1026,11 @@ class TestInteractionMatrix(unittest.TestCase):
     # --- Gap 5.2: A forward-steals B, B early-jinxes a third player ---
 
     def test_forward_steal_target_jinxes_another_player(self):
-        """C steals from B (forward). B jinxes D (B silenced; won't earn before_hint).
-        B answers after the hint with limited bonuses; C only gets what B actually earned.
+        """C steals from B (forward). B jinxes D (B pays streak days, not points).
+        B answers with limited bonuses; C only gets what B actually earned.
         """
         self.manager.steal("C", "B", self.qid)
-        self.manager.jinx("B", "D", self.qid)  # B silenced - can't earn before_hint
+        self.manager.jinx("B", "D", self.qid)  # B pays 2 streak days
 
         # B answers after hint: no before_hint bonus earned
         ctx = GuessContext(
@@ -1067,10 +1050,10 @@ class TestInteractionMatrix(unittest.TestCase):
     # --- Gap 5.3: A retro-steals B who had jinxed someone ---
 
     def test_retro_steal_target_had_early_jinxed(self):
-        """B early-jinxes D (B silenced). B answers. C retro-steals B.
+        """B early-jinxes D. B answers. C retro-steals B.
         C gets B's non-streak bonuses. B's streak bonus is not stealable.
         """
-        self.manager.jinx("B", "D", self.qid)  # B jinxes D; B silenced
+        self.manager.jinx("B", "D", self.qid)  # B jinxes D
 
         # B answers - bonuses set in DailyPlayerState via on_guess
         ctx = GuessContext(
@@ -1090,8 +1073,8 @@ class TestInteractionMatrix(unittest.TestCase):
         self.assertEqual(self.players["B"].score, 90)  # 100 - 10
 
     def test_retro_steal_target_had_late_jinxed(self):
-        """B answers (late-day) then late-jinxes D, stripping B's non-streak bonuses.
-        C retro-steals B: no non-streak bonuses remain - nothing stealable.
+        """B answers (late-day) then late-jinxes D. The jinx no longer strips B's bonuses,
+        so C's retro-steal can still take B's non-streak bonuses.
         """
         self.stack.mark_answered_today("B")
         b_state = self.manager._get_daily_state("B")
@@ -1099,16 +1082,17 @@ class TestInteractionMatrix(unittest.TestCase):
         b_state.score_earned = 140
         b_state.bonuses = {"before_hint": 10, "fastest": 10, "streak": 15}
 
-        # B late-jinxes D: strips before_hint(10) + fastest(10) from B
+        # B late-jinxes D: pays 2 streak days; streak bonus 15 -> 10 (streak 4 -> 2)
         self.manager.jinx("B", "D", self.qid)
-        score_b_after_jinx = self.players["B"].score  # 100 - 20 = 80
+        self.assertEqual(self.players["B"].score, 95)
+        self.assertIn("before_hint", b_state.bonuses)
+        self.assertIn("fastest", b_state.bonuses)
 
-        # C retro-steals B: only "streak" remains - not stealable
-        result = self.manager.steal("C", "B", self.qid)
+        # C retro-steals B: before_hint + fastest are still stealable
+        self.manager.steal("C", "B", self.qid)
 
-        self.assertIn("nothing to steal", result)
-        self.assertEqual(self.players["B"].score, score_b_after_jinx)
-        self.assertEqual(self.players["C"].score, 100)  # no points gained
+        self.assertEqual(self.players["B"].score, 75)
+        self.assertEqual(self.players["C"].score, 120)
 
     # --- Gap 5.4: A jinxes B who also steals from someone ---
 
@@ -1119,7 +1103,7 @@ class TestInteractionMatrix(unittest.TestCase):
 
         Note: on_guess only processes power-up effects, not the base answer points.
         """
-        self.manager.jinx("A", "B", self.qid)  # A silenced, link A->B
+        self.manager.jinx("A", "B", self.qid)  # link A->B; A pays 2 streak days
         self.manager.steal("B", "C", self.qid)  # B pays streak cost: streak 5->2
 
         # B answers. Jinx fires immediately; steal on C deferred (C hasn't answered).
@@ -1139,9 +1123,10 @@ class TestInteractionMatrix(unittest.TestCase):
 
     # --- Row 7: A forward-steals B -> B answers -> B late-jinxes C ---
 
-    def test_row7_forward_steal_then_late_jinx_no_cost(self):
+    def test_row7_forward_steal_then_late_jinx_recalculates_streak_bonus(self):
         """Row 7: A forward-steals B -> B answers -> B late-jinxes C.
-        Steal resolution takes B's non-streak bonuses; B pays 0 jinx-late cost.
+        Steal resolution takes B's non-streak bonuses; B's late jinx then pays 2
+        streak days and its streak bonus is recalculated for the shorter streak.
         """
         # A steals B forward: streak 3-3=0
         self.manager.steal("A", "B", self.qid)
@@ -1160,10 +1145,11 @@ class TestInteractionMatrix(unittest.TestCase):
 
         # B is now late-day
         self.stack.mark_answered_today("B")
-        # B late-jinxes C: before_hint and fastest already stolen - nothing to strip
         self.manager.jinx("B", "C", self.qid)
-        # B's score unchanged (jinx cost = 0)
-        self.assertEqual(self.players["B"].score, b_score_after_answer)
+
+        # Streak 5 (incl. today's answer) -> 3: streak bonus 25 -> 15
+        self.assertEqual(self.players["B"].score, b_score_after_answer - 10)
+        self.assertEqual(self.players["B"].answer_streak, 3)
 
     # --- Row 11: A forward-jinxes B -> B answers -> B late-steals C ---
 

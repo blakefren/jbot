@@ -181,9 +181,7 @@ class TestLiveReplayParity(unittest.TestCase):
             "jinxed_by": state.jinxed_by,
             "steal_attempt_by": state.steal_attempt_by,
             "attacked_by": state.attacked_by,
-            "silenced": state.silenced,
             "jinx_target": state.jinx_target,
-            "jinx_penalty_total": state.jinx_penalty_total,
             "stealing_from": state.stealing_from,
             "steal_ratio": state.steal_ratio,
         }
@@ -379,10 +377,10 @@ class TestLiveReplayParity(unittest.TestCase):
         self.assertTrue(corrected_state.is_correct)
         self.assertFalse(corrected_state.is_resting)
         self.assertEqual(corrected_state.guesses_count, 2)
-        self.assertEqual(simulator.daily_state["1"].jinx_penalty_total, 5)
-        self.assertIsNone(simulator.daily_state["1"].jinx_target)
+        self.assertEqual(simulator.daily_state["1"].streak_delta, -2)
+        self.assertGreater(simulator.daily_state["1"].score_stolen, 0)
 
-    def test_jinx_after_correction_charges_only_prior_wrong_guesses(self):
+    def test_jinx_after_correction_transfers_share_without_wrong_guess_penalty(self):
         events = [
             GuessEvent("2023-01-01 09:00:00", "2", "wrong one"),
             GuessEvent("2023-01-01 09:01:00", "2", "wrong two"),
@@ -400,8 +398,12 @@ class TestLiveReplayParity(unittest.TestCase):
 
         simulator.run(apply_end_of_day=False)
 
-        self.assertEqual(simulator.daily_state["2"].guesses_count, 3)
-        self.assertEqual(simulator.daily_state["1"].jinx_penalty_total, 10)
+        attacker = simulator.daily_state["1"]
+        target = simulator.daily_state["2"]
+        self.assertEqual(target.guesses_count, 3)
+        self.assertGreater(attacker.score_stolen, 0)
+        self.assertEqual(attacker.score_earned, attacker.score_stolen)
+        self.assertEqual(attacker.streak_delta, -2)
 
     def test_consecutive_rests_carry_over_to_next_question_day(self):
         self._powerup("rest", "2")
@@ -881,6 +883,112 @@ class TestSQLiteRestartAndSettlement(unittest.TestCase):
             ),
             [],
         )
+
+
+class TestJinxWhiffRefundSettlement(unittest.TestCase):
+    """End-of-day settlement refunds part of a jinx when its target did not solve."""
+
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.addCleanup(self.db.close)
+        self.data_manager = DataManager(self.db)
+        self.player_manager = PlayerManager(self.data_manager)
+        for player_id, name, streak in (
+            ("attacker", "Attacker", 8),
+            ("target", "Target", 3),
+        ):
+            self.player_manager.get_or_create_player(player_id, name)
+            self.player_manager.set_streak(player_id, streak)
+        self.question = Question("Question", "Answer", "Test", 100)
+        self.daily_question_id = self.data_manager.log_daily_question(self.question)
+        _, _, self.question_db_id = self.data_manager.get_todays_daily_question()
+        self.config = make_config()
+        self.powerups = PowerUpManager(
+            self.player_manager, self.data_manager, self.config
+        )
+        self.handler = GuessHandler(
+            self.data_manager,
+            self.player_manager,
+            self.question,
+            self.daily_question_id,
+            {"powerup": self.powerups},
+            config=self.config,
+            question_db_id=self.question_db_id,
+        )
+        self.runner = object.__new__(GameRunner)
+        self.runner.data_manager = self.data_manager
+        self.runner.player_manager = self.player_manager
+        self.runner.daily_q = self.question
+        self.runner.daily_question_id = self.daily_question_id
+        self.runner.question_db_id = self.question_db_id
+        self.runner.guess_handler = self.handler
+        self.runner.managers = {"powerup": self.powerups}
+        self.runner.season_manager = type(
+            "SeasonStub", (), {"get_season_end_announcement": lambda _self: None}
+        )()
+        self.runner.pending_evening_announcements = []
+        self.runner._crowd_wisdom_summary = None
+
+    def _streak(self, player_id):
+        return self.player_manager.get_player(player_id).answer_streak
+
+    def _answer(self, player_id):
+        self.handler.handle_guess(player_id, player_id, "Answer")
+
+    def test_target_misses_refunds_part_of_cost(self):
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self._answer("attacker")
+        # 8 - 2 (cost) + 1 (answer)
+        self.assertEqual(self._streak("attacker"), 7)
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 8)
+        self.assertEqual(self._streak("target"), 0)
+
+    def test_target_rests_refunds_part_of_cost(self):
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self.powerups.rest("target", self.daily_question_id, "Answer")
+        self._answer("attacker")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 8)
+        self.assertEqual(self._streak("target"), 3)
+
+    def test_target_solves_gives_no_refund(self):
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self._answer("target")
+        self._answer("attacker")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 7)
+        self.assertEqual(self._streak("target"), 4)
+
+    def test_attacker_who_misses_loses_streak_without_refund(self):
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 0)
+
+    def test_refund_rolls_back_with_failed_settlement(self):
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self._answer("attacker")
+        state_before = self.powerups.snapshot_transaction_state()
+
+        with patch.object(
+            self.data_manager,
+            "clear_stale_rest_multipliers",
+            side_effect=RuntimeError("injected end-of-day failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected end-of-day failure"):
+                self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 7)
+        self.assertEqual(self._streak("target"), 3)
+        self.assertEqual(self.powerups.daily_state, state_before)
 
 
 if __name__ == "__main__":

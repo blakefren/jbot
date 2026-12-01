@@ -28,11 +28,7 @@ class DailyPlayerState:
     )  # User IDs that have attacked this player today (for retaliation blocking)
 
     # Power-up: Attack (Outgoing)
-    silenced: bool = False  # Result of jinxing
-    jinx_target: str | None = (
-        None  # User ID being jinxed (cleared once share is resolved)
-    )
-    jinx_penalty_total: int = 0  # Cumulative wrong-guess penalty paid while jinx active
+    jinx_target: str | None = None  # User ID jinxed today; stays set for the whole day
     stealing_from: str | None = None  # User ID
     steal_ratio: float = (
         1.0  # Fraction of stealable bonuses the thief receives (≤1.0 when partial)
@@ -44,8 +40,4 @@ class DailyPlayerState:
         Determines if an attack powerup (jinx/steal) was used today.
         Rest is tracked separately and does not count here.
         """
-        return (
-            self.silenced
-            or self.stealing_from is not None
-            or self.jinx_target is not None
-        )
+        return self.stealing_from is not None or self.jinx_target is not None

@@ -41,10 +41,18 @@ class TestOvernightJinx(unittest.TestCase):
         self.assertEqual(stack.usages(), [("attacker", "jinx_preload", "target", None)])
         self.assertIn("queued for tomorrow", result)
 
-    def test_overnight_jinx_silences_attacker_immediately(self):
+    def test_overnight_jinx_does_not_pay_streak_until_hydration(self):
         manager, stack = _make_manager(self)
         manager.jinx("attacker", "target", question_id=None)
-        self.assertTrue(manager._get_daily_state("attacker").silenced)
+        self.assertEqual(stack.players["attacker"].answer_streak, 5)
+        self.assertTrue(manager._get_daily_state("attacker").attack_powerup_used_today)
+
+    def test_overnight_jinx_requires_enough_streak(self):
+        manager, stack = _make_manager(self)
+        stack.data_manager.update_lifetime_stats("attacker", answer_streak=1)
+        with self.assertRaises(PowerUpError):
+            manager.jinx("attacker", "target", question_id=None)
+        self.assertEqual(stack.usages(), [])
 
     def test_overnight_jinx_blocks_if_already_queued(self):
         manager, stack = _make_manager(self)
@@ -117,8 +125,10 @@ class TestHydration(unittest.TestCase):
         stack.data_manager.log_powerup_usage("attacker", "jinx_preload", "target", None)
         next_day_id = stack.new_question_day()
         manager.hydrate_pending_powerups(question_id=next_day_id)
-        self.assertTrue(manager._get_daily_state("attacker").silenced)
+        self.assertTrue(manager._get_daily_state("attacker").attack_powerup_used_today)
         self.assertEqual(manager._get_daily_state("target").jinxed_by, "attacker")
+        # Streak cost paid at hydration time: 5 - 2 = 3
+        self.assertEqual(stack.players["attacker"].answer_streak, 3)
         # The queued row is promoted to the new question day
         self.assertEqual(
             stack.usages(), [("attacker", "jinx_preload", "target", next_day_id)]
@@ -146,7 +156,7 @@ class TestHydration(unittest.TestCase):
         manager, stack = _make_manager(self)
         manager.hydrate_pending_powerups(question_id=stack.new_question_day())
         # No state changes
-        self.assertFalse(manager._get_daily_state("attacker").silenced)
+        self.assertFalse(manager._get_daily_state("attacker").attack_powerup_used_today)
         self.assertEqual(stack.usages(), [])
         self.assertEqual(stack.players["attacker"].answer_streak, 5)
 
@@ -176,10 +186,11 @@ class TestRetroactiveJinx(unittest.TestCase):
         self.assertEqual(stack.players["attacker"].score, 125)
         self.assertEqual(stack.players["target"].score, 75)
 
-    def test_retro_jinx_silences_attacker(self):
+    def test_retro_jinx_pays_streak_days_without_silencing(self):
         manager, stack = self._setup_with_answered_target(score_earned=100)
         manager.jinx("attacker", "target", question_id=stack.question_id)
-        self.assertTrue(manager._get_daily_state("attacker").silenced)
+        self.assertEqual(stack.players["attacker"].answer_streak, 3)
+        self.assertTrue(manager._get_daily_state("attacker").attack_powerup_used_today)
 
     def test_retro_jinx_marks_target_jinxed_by(self):
         manager, stack = self._setup_with_answered_target(score_earned=100)
@@ -194,17 +205,13 @@ class TestRetroactiveJinx(unittest.TestCase):
         )
 
     def test_retro_jinx_zero_score_no_transfer(self):
-        """Retro jinx on target with 0 score_earned: no points transferred, no error.
-        Link is still resolved (jinx_target cleared) to prevent double-transfer.
-        """
+        """Retro jinx on target with 0 score_earned: no points transferred, no error."""
         manager, stack = self._setup_with_answered_target(score_earned=0)
         manager.jinx("attacker", "target", question_id=stack.question_id)
-        # No transfer; attacker is still silenced
+        # No transfer; attacker still counts as having attacked today
         self.assertEqual(stack.players["attacker"].score, 100)
         self.assertEqual(stack.players["target"].score, 100)
-        self.assertTrue(manager._get_daily_state("attacker").silenced)
-        # Link is resolved - jinx_target cleared to prevent any future double-transfer
-        self.assertIsNone(manager._get_daily_state("attacker").jinx_target)
+        self.assertTrue(manager._get_daily_state("attacker").attack_powerup_used_today)
 
     def test_retro_jinx_rounds_down(self):
         """int(7 * 0.25) = 1 (truncates, not rounds)."""
@@ -245,7 +252,7 @@ class TestRetroactiveJinx(unittest.TestCase):
         # Retroactive: 25% of 100 = 25 transferred
         self.assertEqual(stack.players["attacker"].score, 125)
         self.assertEqual(stack.players["target"].score, 75)
-        self.assertIn("retroactive jinx", result)
+        self.assertIn("already answered", result)
 
 
 class TestRetroactiveSteal(unittest.TestCase):
@@ -394,7 +401,7 @@ class TestSimulatorRetroactiveJinx(unittest.TestCase):
         the attacker has answered. No dependency on attacker's answer.
         """
         config = _make_config()
-        attacker = Player(id="A", name="A", score=0, answer_streak=1)
+        attacker = Player(id="A", name="A", score=0, answer_streak=2)
         target = Player(id="T", name="T", score=0, answer_streak=5)
         initial_states = {"A": attacker, "T": target}
 
@@ -417,8 +424,9 @@ class TestSimulatorRetroactiveJinx(unittest.TestCase):
         self.assertEqual(target_state.score_earned, 124)
         # Streak bonus stays with target (new jinx doesn't strip it)
         self.assertIn("streak", target_state.bonuses)
-        # Jinx link is resolved (jinx_target cleared after transfer)
-        self.assertIsNone(attacker_state.jinx_target)
+        # The jinx link stays on the attacker as the "used jinx today" marker
+        self.assertEqual(attacker_state.jinx_target, "T")
+        self.assertEqual(attacker_state.streak_delta, -2)
 
 
 class TestSimulatorRetroactiveSteal(unittest.TestCase):
@@ -477,14 +485,15 @@ class TestSimulatorJinxPreload(unittest.TestCase):
             q, [self.ANSWER], None, events, initial_states, _make_config()
         )
 
-    def test_simulator_jinx_preload_sets_flags_only(self):
-        """jinx_preload sets silenced/jinxed_by flags but earns no score."""
+    def test_simulator_jinx_preload_sets_flags_and_pays_cost(self):
+        """jinx_preload sets jinxed_by and the streak cost but earns no score."""
         attacker = Player(id="A", name="A", score=0, answer_streak=2)
         target = Player(id="T", name="T", score=0, answer_streak=5)
         events = [PowerUpEvent(_ts(2), "A", "jinx_preload", "T")]
         sim = self._make_simulator({"A": attacker, "T": target}, events)
         sim.run(apply_end_of_day=False)
-        self.assertTrue(sim.daily_state["A"].silenced)
+        self.assertTrue(sim.daily_state["A"].attack_powerup_used_today)
+        self.assertEqual(sim.daily_state["A"].streak_delta, -2)
         self.assertEqual(sim.daily_state["T"].jinxed_by, "A")
         self.assertEqual(sim.daily_state["A"].score_earned, 0)
         self.assertEqual(sim.daily_state["T"].score_earned, 0)

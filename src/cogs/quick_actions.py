@@ -706,8 +706,8 @@ class GameActionView(discord.ui.View):
                 return
 
         jinx_description = (
-            "**JINX** — Silence yourself until the hint, then get a share of the target's score when they answer. "
-            "Each wrong guess they make costs you.\n\n"
+            "**JINX** — Pay 2 streak days to siphon 25% of the target's points. "
+            "Get 1 streak day back if they don't solve today's question.\n\n"
             "Can be used for preloading if no question is active.\n\n"
             "Select a player to jinx:"
         )

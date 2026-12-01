@@ -45,6 +45,7 @@ class TestJinxLateDay(unittest.TestCase):
         self.qid = self.stack.question_id
         # Attacker's in-memory state after answering today
         a_state = self.manager._get_daily_state("attacker")
+        a_state.is_correct = True
         a_state.score_earned = 140
         a_state.bonuses = {"before_hint": 10, "fastest_1": 10, "streak": 15}
         # target hasn't answered yet by default
@@ -56,36 +57,31 @@ class TestJinxLateDay(unittest.TestCase):
         result = self.manager.jinx("attacker", "target", question_id=self.qid)
         self.assertIsNotNone(result)
 
-    def test_late_jinx_strips_before_hint(self):
-        """before_hint bonus is removed from attacker's score."""
+    def test_late_jinx_keeps_before_hint_and_fastest(self):
+        """The jinx cost is streak days; non-streak bonuses are not stripped."""
         a_state = self._setup()
         self.manager.jinx("attacker", "target", question_id=self.qid)
-        self.assertNotIn("before_hint", a_state.bonuses)
+        self.assertIn("before_hint", a_state.bonuses)
+        self.assertIn("fastest_1", a_state.bonuses)
 
-    def test_late_jinx_strips_fastest(self):
-        """fastest_* bonuses are removed from attacker's score."""
+    def test_late_jinx_pays_streak_days_and_recalculates_bonus(self):
+        """Paying 2 streak days (3 -> 1) drops the attacker's streak bonus (15 -> 0)."""
         a_state = self._setup()
-        self.manager.jinx("attacker", "target", question_id=self.qid)
-        self.assertNotIn("fastest_1", a_state.bonuses)
-        # fastest alias also cleared
-        self.assertNotIn("fastest", a_state.bonuses)
-
-    def test_late_jinx_deducts_cost_from_score(self):
-        """Attacker's score is reduced by stripped bonus total (before_hint + fastest)."""
-        self._setup()
         initial_score = self.players["attacker"].score  # 200
         self.manager.jinx("attacker", "target", question_id=self.qid)
-        # before_hint=10, fastest_1=10 -> cost 20
-        self.assertEqual(self.players["attacker"].score, initial_score - 20)
+        self.assertEqual(self.players["attacker"].answer_streak, 1)
+        self.assertEqual(self.players["attacker"].score, initial_score - 15)
+        self.assertNotIn("streak", a_state.bonuses)
 
-    def test_late_jinx_no_cost_when_no_bonuses(self):
-        """If attacker has no strippable bonuses, no score change occurs."""
+    def test_late_jinx_no_score_change_when_no_streak_bonus(self):
+        """If the attacker has no streak bonus, only the streak days are paid."""
         self._setup()
         a_state = self.manager._get_daily_state("attacker")
-        a_state.bonuses = {"streak": 15}  # only streak, not strippable by jinx
+        a_state.bonuses = {"before_hint": 10}
         initial_score = self.players["attacker"].score
         self.manager.jinx("attacker", "target", question_id=self.qid)
         self.assertEqual(self.players["attacker"].score, initial_score)
+        self.assertEqual(self.players["attacker"].answer_streak, 1)
 
     def test_late_jinx_logs_jinx_late_type(self):
         """DB records 'jinx_late' for this variant."""
@@ -94,12 +90,6 @@ class TestJinxLateDay(unittest.TestCase):
         self.assertEqual(
             self.stack.usages(), [("attacker", "jinx_late", "target", self.qid)]
         )
-
-    def test_late_jinx_attacker_silenced(self):
-        """Attacker is marked silenced (for consistency) even in late-day path."""
-        a_state = self._setup()
-        self.manager.jinx("attacker", "target", question_id=self.qid)
-        self.assertTrue(a_state.silenced)
 
     def test_late_jinx_forward_sets_jinxed_by_on_target(self):
         """When target hasn't answered yet, target.jinxed_by is set."""
@@ -120,29 +110,27 @@ class TestJinxLateDay(unittest.TestCase):
 
         self.manager.jinx("attacker", "target", question_id=self.qid)
 
-        # 25% of 100 = 25 transferred; attacker also pays 20 (before_hint+fastest)
-        expected_attacker = initial_attacker - 20 + 25  # -20 cost, +25 siphon
-        self.assertEqual(self.players["attacker"].score, expected_attacker)
+        # 25% of 100 = 25 transferred; attacker's streak bonus drops 15 -> 0
+        self.assertEqual(self.players["attacker"].score, initial_attacker - 15 + 25)
         self.assertEqual(self.players["target"].score, initial_target - 25)
 
     def test_late_jinx_retro_zero_target_points_no_transfer(self):
-        """When target answered with 0 points, no transfer occurs but jinx still succeeds.
-        The jinx_target is cleared to prevent any future double-transfer.
-        """
+        """When target answered with 0 points, no transfer occurs but jinx still succeeds."""
         self._setup()
         t_state = self.manager._get_daily_state("target")
         t_state.is_correct = True
         t_state.score_earned = 0
 
         initial_target = self.players["target"].score
-        # Should NOT raise even when target has 0 points
         try:
             self.manager.jinx("attacker", "target", question_id=self.qid)
         except PowerUpError:
             self.fail("jinx raised PowerUpError with 0-point target")
         self.assertEqual(self.players["target"].score, initial_target)
-        # Link resolved - jinx_target cleared even on zero-transfer
-        self.assertIsNone(self.manager._get_daily_state("attacker").jinx_target)
+        # The attacker still counts as having jinxed today
+        self.assertTrue(
+            self.manager._get_daily_state("attacker").attack_powerup_used_today
+        )
 
     def test_powerup_used_today_blocks_second_jinx(self):
         """A second jinx attempt by the same attacker is blocked."""
@@ -152,23 +140,22 @@ class TestJinxLateDay(unittest.TestCase):
             self.manager.jinx("attacker", "target", question_id=self.qid)
         self.assertEqual(len(self.stack.usages()), 1)
 
-    def test_normal_jinx_still_blocked_after_answer(self):
-        """Regression: the normal path still works correctly for non-late-day."""
+    def test_normal_jinx_logs_plain_jinx_type(self):
+        """Regression: the normal path logs 'jinx', not 'jinx_late'."""
         self.manager, self.stack = _make_manager(
             self, [("attacker", "A", 200, 3), ("target", "T", 150, 5)]
         )
         result = self.manager.jinx(
             "attacker", "target", question_id=self.stack.question_id
         )
-        # Normal path -> logs 'jinx', not 'jinx_late'
         self.assertEqual(
             self.stack.usages(),
             [("attacker", "jinx", "target", self.stack.question_id)],
         )
-        self.assertIn("hint", result)
+        self.assertIn("Paid 2 streak days", result)
 
-    def test_late_jinx_bonuses_not_refunded_when_target_rests(self):
-        """Bonuses stripped as the late-jinx cost are not restored when the target rests."""
+    def test_late_jinx_cost_not_refunded_when_target_rests(self):
+        """Resting by the target does not give the attacker an immediate refund."""
         manager, stack = _make_manager(
             self,
             [("attacker", "A", 200, 3), ("target", "T", 150, 5)],
@@ -183,19 +170,13 @@ class TestJinxLateDay(unittest.TestCase):
         manager.rest("target", stack.question_id, "Ans")
         self.assertIsNone(manager._get_daily_state("target").jinxed_by)
         self.assertEqual(stack.players["attacker"].score, score_after_jinx)
+        self.assertEqual(stack.players["attacker"].answer_streak, 1)
 
-    def test_late_jinx_forward_target_never_answers_cost_not_refunded(self):
-        """Late-day forward jinx where target never answers: stripped bonuses are forfeit."""
-        a_state = self._setup()
-        initial_attacker = self.players["attacker"].score  # 200
+    def test_late_jinx_forward_target_never_answers_cost_stays_until_eod(self):
+        """Forward jinx where target never answers: cost stands until end-of-day refund."""
+        self._setup()
         self.manager.jinx("attacker", "target", question_id=self.qid)
-        score_after_jinx = self.players["attacker"].score  # 200 - 20 = 180
-
-        # Target never answers - no on_guess call for target
-        # Attacker's score must remain at the post-jinx value (cost is permanent)
-        self.assertEqual(self.players["attacker"].score, score_after_jinx)
-        self.assertLess(score_after_jinx, initial_attacker)
-        # Jinx flag stayed set on target (never resolved)
+        self.assertEqual(self.players["attacker"].answer_streak, 1)
         self.assertEqual(self.manager._get_daily_state("target").jinxed_by, "attacker")
 
 
@@ -332,8 +313,8 @@ class TestSimulatorJinxLate(unittest.TestCase):
             config=config,
         )
 
-    def test_jinx_late_strips_before_hint_from_attacker(self):
-        """jinx_late event strips attacker's before_hint and fastest bonuses."""
+    def test_jinx_late_keeps_before_hint_and_pays_streak_days(self):
+        """jinx_late keeps attacker's before_hint/fastest bonuses but costs streak days."""
         initial_states = {
             "A": Player(id="A", name="Attacker", score=100, answer_streak=2),
             "T": Player(id="T", name="Target", score=100, answer_streak=0),
@@ -363,10 +344,10 @@ class TestSimulatorJinxLate(unittest.TestCase):
         results = sim.run()
 
         # A: base=100, try1=20, before_hint=10, fastest_1=10, streak(3)=15 → 155
-        # jinx_late strips before_hint=10 + fastest_1=10 = 20 cost → 135
+        # jinx_late pays 2 streak days (3 -> 1): streak bonus 15 -> 0 → 140
         # T already answered (retro): T scored base=100, try1=20, before_hint=10, fastest_2=5 → 135
-        # 25% of 135 = 33 transferred to A → A = 135 + 33 = 168
-        self.assertEqual(results["A"]["score_earned"], 168)
+        # 25% of 135 = 33 transferred to A → A = 140 + 33 = 173
+        self.assertEqual(results["A"]["score_earned"], 173)
         # T loses 33 to the transfer
         self.assertEqual(results["T"]["score_earned"], 102)
 
@@ -405,9 +386,9 @@ class TestSimulatorJinxLate(unittest.TestCase):
         # A already answered → transfer fires when T answers
         # T scored: base=100, try1=20, before_hint=10, fastest_2=5, streak=25 → 160
         # A: base=100, try1=20, before_hint=10, fastest_1=10, streak(3)=15 → 155
-        # jinx_late strips before_hint=10 + fastest_1=10 = 20 → A = 135
-        # Transfer = 25% of 160 = 40 → A = 175, T = 120
-        self.assertEqual(results["A"]["score_earned"], 175)
+        # jinx_late pays 2 streak days (3 -> 1): streak bonus 15 -> 0 → A = 140
+        # Transfer = 25% of 160 = 40 → A = 180, T = 120
+        self.assertEqual(results["A"]["score_earned"], 180)
         self.assertEqual(results["T"]["score_earned"], 120)
 
     def test_jinx_late_retro_transfers_share_to_attacker(self):
@@ -443,7 +424,7 @@ class TestSimulatorJinxLate(unittest.TestCase):
         # T streak=6 → streak_length=7 → bonus = min(35, 25) = 25
         # T scored: base=100, try1=20, before_hint=10, fastest_1=10, streak=25 → 165
         # A: base=100, try1=20, before_hint=10, fastest_2=5, streak(3)=15 → 150
-        # jinx_late strips before_hint=10 + fastest_2=5 = 15 cost → A = 135
+        # jinx_late pays 2 streak days (3 -> 1): streak bonus 15 -> 0 → A = 135
         # Retro: 25% of 165 = 41 transferred → A = 176, T = 124
         self.assertEqual(results["A"]["score_earned"], 176)
         self.assertEqual(results["T"]["score_earned"], 124)
@@ -693,18 +674,17 @@ class TestStealThenLateJinxNoDoubleDeduction(unittest.TestCase):
             config=config,
         )
 
-    def test_steal_target_then_late_jinx_no_double_deduction(self):
+    def test_steal_target_then_late_jinx_pays_only_streak_cost(self):
         """A is targeted by steal from T. A answers correctly — T steals A's
-        try/before_hint/fastest bonuses. A then uses a late-day jinx on B.
-        The bonuses already transferred to T must NOT be deducted again as
-        the late-jinx cost.
+        try/before_hint/fastest bonuses. A then uses a late-day jinx on B,
+        paying 2 streak days (no points are stripped a second time).
 
         A scoring:
           base=100, try_1=20, first_try(alias), before_hint=10, fastest_2=5, streak(3)=15 → 150
           Steal by T: -(20+10+5)=35 → 115 (try/before_hint/fastest removed from bonuses)
-          Late-jinx cost: before_hint+fastest already gone → 0  (was -15 before fix)
+          Late-jinx cost: streak 3 -> 1, streak bonus 15 -> 0 → 100
           Retro jinx on B (B scored 140): 25% of 140 = 35 transferred
-          Final A score_earned = 115 + 35 = 150
+          Final A score_earned = 100 + 35 = 135
         """
         initial_states = {
             "B": Player(id="B", name="B", score=100, answer_streak=0),
@@ -751,8 +731,8 @@ class TestStealThenLateJinxNoDoubleDeduction(unittest.TestCase):
         self.assertNotIn("fastest_2", a_bonuses)
 
         # B scored: base=100, try_1=20, before_hint=10, fastest_1=10 = 140
-        # A's final: 115 (after steal, no double-deduction) + 35 (25% of B's 140) = 150
-        self.assertEqual(results["A"]["score_earned"], 150)
+        # A's final: 100 (after steal and streak-bonus loss) + 35 (25% of B's 140) = 135
+        self.assertEqual(results["A"]["score_earned"], 135)
         # B loses 35 to jinx
         self.assertEqual(results["B"]["score_earned"], 105)
 

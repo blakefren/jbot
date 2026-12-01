@@ -220,17 +220,22 @@ class TestGuessHandler(unittest.TestCase):
         self.assertEqual(num_guesses, 0)
         self.assertEqual(self.data_manager.read_guess_history(), [])
 
-    def test_handle_guess_blocked_for_silenced_player(self):
-        """A jinxed player cannot guess before the hint; the guess is not recorded."""
+    def test_handle_guess_blocked_for_resting_player(self):
+        """A resting player cannot guess; the guess is not recorded."""
         powerups = PowerUpManager(self.player_manager, self.data_manager, self.config)
-        powerups._get_daily_state("1").silenced = True
+        powerups._get_daily_state("1").is_resting = True
         handler = self._make_handler(managers={"powerup": powerups})
 
         with self.assertRaises(JinxedError):
             handler.handle_guess(1, "PlayerOne", "Test Answer")
         self.assertEqual(self.data_manager.read_guess_history(user_id="1"), [])
 
-        self.stack.send_hint()
+    def test_handle_guess_allowed_for_jinx_attacker_before_hint(self):
+        """Jinxing no longer mutes the attacker."""
+        powerups = PowerUpManager(self.player_manager, self.data_manager, self.config)
+        powerups._get_daily_state("1").jinx_target = "2"
+        handler = self._make_handler(managers={"powerup": powerups})
+
         is_correct, _, _, _ = handler.handle_guess(1, "PlayerOne", "Test Answer")
         self.assertTrue(is_correct)
 

@@ -1,4 +1,4 @@
-import unittest
+﻿import unittest
 from unittest.mock import MagicMock, patch
 
 from data.readers.question import Question
@@ -13,7 +13,6 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.config = MagicMock()
         self.defaults = {
             "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_SILENCED": "🤐",
             "JBOT_EMOJI_STOLEN_FROM": "💸",
             "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
@@ -76,7 +75,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("🤐", self._player_line(leaderboard, "Player1"))
+        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
         self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
 
     def test_leaderboard_steal_badges(self):
@@ -105,7 +104,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("🤐", self._player_line(leaderboard, "Player1"))
+        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
         self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
 
     def test_leaderboard_jinx_preload_badge(self):
@@ -115,7 +114,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("🤐", self._player_line(leaderboard, "Player1"))
+        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
         self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
 
     def test_leaderboard_rest_badge(self):

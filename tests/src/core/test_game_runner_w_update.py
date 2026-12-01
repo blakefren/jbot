@@ -133,7 +133,6 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
         self.assertEqual(
             self.data_manager.get_powerup_usages_for_question(self.initial_id), []
         )
-        self.assertTrue(powerup.daily_state["thief"].silenced)
         self.assertEqual(powerup.daily_state["thief"].jinx_target, "target")
 
     def test_reset_does_not_restore_game_state(self):

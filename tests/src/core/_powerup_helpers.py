@@ -20,7 +20,8 @@ def make_config(
     steal_cost=3,
     retro_steal_cost=5,
     jinx_share_ratio=0.25,
-    jinx_wrong_guess_penalty=5,
+    jinx_streak_cost=2,
+    jinx_whiff_refund=1,
     rest_multiplier=0.2,
 ):
     """Return a MagicMock ConfigReader pre-loaded with standard test values."""
@@ -30,7 +31,8 @@ def make_config(
         "JBOT_STEAL_STREAK_COST": str(steal_cost),
         "JBOT_RETRO_STEAL_STREAK_COST": str(retro_steal_cost),
         "JBOT_JINX_SHARE_RATIO": str(jinx_share_ratio),
-        "JBOT_JINX_WRONG_GUESS_PENALTY": str(jinx_wrong_guess_penalty),
+        "JBOT_JINX_STREAK_COST": str(jinx_streak_cost),
+        "JBOT_JINX_WHIFF_REFUND": str(jinx_whiff_refund),
         "JBOT_BONUS_STREAK_PER_DAY": "5",
         "JBOT_BONUS_STREAK_CAP": "25",
         "JBOT_BONUS_BEFORE_HINT": "10",

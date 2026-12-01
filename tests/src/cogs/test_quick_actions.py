@@ -124,14 +124,15 @@ class TestGameActionView(QuickActionTestCase):
         interaction.response.send_message.assert_not_called()
 
     async def test_answer_button_blocks_player_when_manager_denies_answer(self):
-        self.powerups.jinx("123", "456", self.game.daily_question_id)
+        self.powerups.rest("123", self.game.daily_question_id, "Ans")
         interaction = make_interaction(123)
 
         await self._button("trivia:answer").callback(interaction)
 
         interaction.response.send_message.assert_awaited_once()
         self.assertIn(
-            "You are Jinxed!", interaction.response.send_message.call_args.args[0]
+            "You are resting today",
+            interaction.response.send_message.call_args.args[0],
         )
         interaction.response.send_modal.assert_not_awaited()
 
@@ -205,15 +206,17 @@ class TestGameActionView(QuickActionTestCase):
         )
         interaction.channel.send.assert_not_awaited()
 
-    async def test_answer_modal_handles_jinxed_and_unexpected_failures(self):
-        self.powerups.jinx("123", "456", self.game.daily_question_id)
+    async def test_answer_modal_handles_resting_and_unexpected_failures(self):
+        self.powerups.rest("123", self.game.daily_question_id, "Ans")
         interaction = make_interaction(123)
         modal = AnswerModal(self.bot, "Question", 123)
         modal.answer_input._value = "4"
 
         await modal.on_submit(interaction)
 
-        self.assertIn("You are Jinxed!", interaction.followup.send.call_args.args[0])
+        self.assertIn(
+            "You are resting today", interaction.followup.send.call_args.args[0]
+        )
         self.assertFalse(self.player_manager.get_player("123").score)
 
         interaction = make_interaction(456)
@@ -252,6 +255,7 @@ class TestGameActionView(QuickActionTestCase):
         )
 
     async def test_attack_buttons_block_after_attack_used(self):
+        self.data_manager.update_lifetime_stats("123", answer_streak=3)
         self.powerups.jinx("123", "456", self.game.daily_question_id)
         for custom_id in ("trivia:jinx",):
             with self.subTest(custom_id=custom_id):

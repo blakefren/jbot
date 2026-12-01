@@ -50,7 +50,7 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.powerups.daily_state["456"].jinxed_by, "123")
         self.bot.send_message.assert_awaited_once()
         args, kwargs = self._sent()
-        self.assertIn("Jinx activated on Target", args[0])
+        self.assertIn("Jinx set on Target", args[0])
         self.assertIs(kwargs["interaction"], self.ctx.interaction)
         self.assertIs(kwargs["ephemeral"], True)
 

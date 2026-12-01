@@ -360,6 +360,12 @@ class GameRunner:
                         )
                         for user_id in transition.streak_resets:
                             self.player_manager.reset_streak(user_id)
+                        for user_id, refund in transition.jinx_refunds.items():
+                            attacker = self.player_manager.get_player(user_id)
+                            if attacker:
+                                self.player_manager.set_streak(
+                                    user_id, attacker.answer_streak + refund
+                                )
                     self.data_manager.clear_stale_rest_multipliers(
                         self.daily_question_id
                     )
@@ -616,7 +622,6 @@ class GameRunner:
         # when show_daily_bonuses=True — see leaderboard caller)
         if daily_question_id:
             emoji_jinxed = self.config.get("JBOT_EMOJI_JINXED")
-            emoji_silenced = self.config.get("JBOT_EMOJI_SILENCED")
             emoji_stolen_from = self.config.get("JBOT_EMOJI_STOLEN_FROM")
             emoji_stealing = self.config.get("JBOT_EMOJI_STEALING")
             emoji_rest = self.config.get("JBOT_EMOJI_REST")
@@ -630,7 +635,7 @@ class GameRunner:
                 target_id = p["target_user_id"]
 
                 if p_type in ("jinx", "jinx_late", "jinx_preload"):
-                    result[user_id].append(emoji_silenced)
+                    result[user_id].append(emoji_jinxed)
                     if target_id:
                         if show_daily_bonuses:
                             if target_id in players_answered_correctly_today:

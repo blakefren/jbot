@@ -29,10 +29,10 @@ class TestDailyPlayerState(unittest.TestCase):
         state.is_resting = True
         self.assertFalse(state.attack_powerup_used_today)
 
-    def test_attack_powerup_used_today_silenced(self):
+    def test_attack_powerup_used_today_jinxing(self):
         state = DailyPlayerState()
-        # silenced=True means this player USED a jinx on someone else
-        state.silenced = True
+        # jinx_target set means this player USED a jinx on someone else
+        state.jinx_target = "p2"
         self.assertTrue(state.attack_powerup_used_today)
 
     def test_attack_powerup_used_today_stealing(self):

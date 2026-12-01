@@ -18,7 +18,7 @@ class Power(commands.Cog):
 
     @power.command(
         name="jinx",
-        description="Steal points from a target player.",
+        description="Pay 2 streak days to siphon 25% of a player's points.",
     )
     async def jinx(self, ctx: commands.Context, target: discord.Member):
         manager = self._get_manager()

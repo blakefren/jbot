@@ -163,12 +163,7 @@ class PowerUpManager(BaseManager):
         state = self._get_daily_state(player_id)
         if state.is_resting:
             return False, "You are resting today. You cannot submit any guesses."
-        if not state.silenced or hint_sent:
-            return True, ""
-        return (
-            False,
-            "You are Jinxed! You cannot answer until the hint is revealed.",
-        )
+        return True, ""
 
     def can_use_attack_powerup(self, player_id: str) -> tuple[bool, str]:
         """
@@ -223,11 +218,6 @@ class PowerUpManager(BaseManager):
             )
         if transition.consume_pending_rest_multiplier:
             self.data_manager.clear_pending_multiplier(pid)
-
-        if transition.jinx_wrong_guess_penalty > 0:
-            self.player_manager.update_score(
-                transition.jinx_attacker_id, -transition.jinx_wrong_guess_penalty
-            )
 
         if transition.jinx_transfer > 0:
             self.player_manager.update_score(pid, -transition.jinx_transfer)
@@ -296,43 +286,16 @@ class PowerUpManager(BaseManager):
             current_player_state.__dict__.clear()
             current_player_state.__dict__.update(next_player_state.__dict__)
 
-    def _format_jinx_penalty_summary(self, penalty_total: int) -> str:
-        """Format accumulated wrong-guess penalties for a jinx resolution."""
-        if not penalty_total:
-            return ""
-        penalty_per_guess = self.reducer.jinx_wrong_guess_penalty
-        count = penalty_total // penalty_per_guess if penalty_per_guess else 0
-        return (
-            f"but lost {penalty_total} pts from "
-            f"{count} wrong guess{'es' if count != 1 else ''} by target"
-        )
-
     def _format_jinx_resolution_message(self, player_id: str, transition) -> str:
         """Format the public result of a shared jinx resolution."""
         attacker_id = transition.jinx_attacker_id
-        if not attacker_id:
+        if not attacker_id or transition.jinx_transfer <= 0:
             return ""
-
-        penalty_total = self._get_daily_state(attacker_id).jinx_penalty_total
-        if transition.jinx_transfer > 0:
-            suffix = (
-                f" ({self._format_jinx_penalty_summary(penalty_total)})"
-                if penalty_total > 0
-                else ""
-            )
-            return (
-                f"{self.emoji_jinxed} <@{attacker_id}>'s Jinx pays off! "
-                f"Siphoned {transition.jinx_transfer} pts "
-                f"({int(self.jinx_share_ratio * 100)}%) from <@{player_id}>."
-                f"{suffix}"
-            )
-        if penalty_total > 0:
-            return (
-                f"{self.emoji_jinxed} <@{attacker_id}>'s Jinx on <@{player_id}> "
-                f"had nothing to siphon, "
-                f"{self._format_jinx_penalty_summary(penalty_total)}."
-            )
-        return ""
+        return (
+            f"{self.emoji_jinxed} <@{attacker_id}>'s Jinx pays off! "
+            f"Siphoned {transition.jinx_transfer} pts "
+            f"({int(self.jinx_share_ratio * 100)}%) from <@{player_id}>."
+        )
 
     def _format_steal_resolution_message(self, player_id: str, transition) -> str:
         """Format the public result of a shared steal resolution."""
@@ -365,7 +328,8 @@ class PowerUpManager(BaseManager):
         """
         Applies overnight pre-loaded powerups to the current day's daily_state.
         Called at the start of a new question day before the question is announced.
-        Streak costs for steal_preload are deducted here at hydration, not at pre-load time.
+        Streak costs for jinx_preload and steal_preload are deducted here at hydration,
+        not at pre-load time.
         """
         if not isinstance(question_id, int) or question_id <= 0:
             logging.warning(
@@ -380,6 +344,8 @@ class PowerUpManager(BaseManager):
             ptype = row["powerup_type"]
 
             if ptype == "jinx_preload":
+                attacker = self.player_manager.get_player(attacker_id)
+                initial_streak = attacker.answer_streak if attacker else 0
                 transition = self._reduce_powerup(
                     PowerUpEvent(
                         timestamp=None,
@@ -387,12 +353,18 @@ class PowerUpManager(BaseManager):
                         powerup_type=ptype,
                         target_user_id=target_id,
                     ),
+                    initial_streak=initial_streak,
                 )
                 self._raise_for_rejected_powerup(transition, target_id)
+                if transition.streak_deducted > 0:
+                    self.player_manager.set_streak(
+                        attacker_id, initial_streak - transition.streak_deducted
+                    )
                 logging.info(
-                    "[Hydration] Overnight jinx applied: %s \u2192 %s",
+                    "[Hydration] Overnight jinx applied: %s \u2192 %s (-%d streak)",
                     attacker_id,
                     target_id,
+                    transition.streak_deducted,
                 )
             elif ptype == "steal_preload":
                 thief = self.player_manager.get_player(attacker_id)
@@ -423,13 +395,13 @@ class PowerUpManager(BaseManager):
     @_transactional_powerup_action
     def jinx(self, attacker_id: str, target_id: str, question_id: int = None) -> str:
         """
-        Jinx another player — parasitic link.
+        Jinx another player: pay streak days to siphon a share of their points.
 
-        Overnight (question_id is None): pre-loads the jinx for the next question day.
-        Daytime: silences attacker until hint; establishes a parasitic link so the
-        attacker siphons a share of the target's points when both have answered.
-        The attacker also loses points for each wrong guess the target makes.
-        If target already answered, transfers the share immediately (retroactive).
+        The streak cost is persisted immediately for daytime jinxes. An overnight
+        pre-load (question_id is None) is queued and its cost is paid at hydration.
+        If the target already answered, the share transfers immediately; otherwise
+        it transfers when they answer. A jinx on a target who never solves refunds
+        part of the cost at end of day.
         """
         attacker = self.player_manager.get_player(attacker_id)
         target = self.player_manager.get_player(target_id)
@@ -439,6 +411,16 @@ class PowerUpManager(BaseManager):
 
         if attacker_id == target_id:
             raise PowerUpError("You cannot target yourself.")
+
+        jinx_cost = self.reducer.jinx_streak_cost
+        current_streak = attacker.answer_streak
+
+        def require_streak() -> None:
+            if current_streak < jinx_cost:
+                raise PowerUpError(
+                    f"Jinx costs {jinx_cost} streak days, but your streak is "
+                    f"{current_streak}."
+                )
 
         if question_id is None:
             # --- Overnight pre-load path ---
@@ -450,9 +432,10 @@ class PowerUpManager(BaseManager):
                 raise PowerUpError(
                     f"<@{target_id}> is already being targeted by a Jinx!"
                 )
+            require_streak()
 
             # Apply preload state immediately for retaliation blocking logic.
-            # Engine sets: attacker.silenced, attacker.jinx_target, target.jinxed_by, target.attacked_by
+            # The streak cost is paid at hydration, not now.
             transition = self._reduce_powerup(
                 PowerUpEvent(
                     timestamp=None,
@@ -460,6 +443,7 @@ class PowerUpManager(BaseManager):
                     powerup_type="jinx_preload",
                     target_user_id=target_id,
                 ),
+                initial_streak=current_streak,
             )
             self._raise_for_rejected_powerup(transition, target_id)
             self.data_manager.log_powerup_usage(
@@ -467,11 +451,10 @@ class PowerUpManager(BaseManager):
             )
             share_pct = int(self.jinx_share_ratio * 100)
             return (
-                f"{self.emoji_silenced} Your jinx is queued for tomorrow! "
+                f"{self.emoji_jinxed} Jinx queued for tomorrow! "
                 f"{target.name} won't know until it takes effect. "
-                f"You'll siphon {share_pct}% of their points, but lose "
-                f"{self.reducer.jinx_wrong_guess_penalty} pts per wrong guess they make. "
-                f"You can't answer until the hint is revealed!"
+                f"You'll pay {jinx_cost} streak days and siphon {share_pct}% "
+                f"of their points."
             )
 
         # --- Daytime path ---
@@ -490,96 +473,52 @@ class PowerUpManager(BaseManager):
         if target_state.jinxed_by:
             raise PowerUpError(f"<@{target_id}> has already been jinxed!")
 
+        require_streak()
+
         share_pct = int(self.jinx_share_ratio * 100)
-        penalty_per_wrong_guess = self.reducer.jinx_wrong_guess_penalty
+        # The reducer expects the pre-answer streak; drop the +1 earned for answering.
+        engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
 
-        if is_late_day:
-            # --- Late-day jinx: attacker already answered ---
-            # Engine handles cost stripping and jinx/retro application; DB write happens here.
-            transition = self._reduce_powerup(
-                PowerUpEvent(
-                    timestamp=None,
-                    user_id=attacker_id,
-                    powerup_type="jinx_late",
-                    target_user_id=target_id,
-                ),
-            )
-            self._raise_for_rejected_powerup(transition, target_id)
-            cost = transition.jinx_cost
-            transferred = transition.jinx_transfer
-            # DB: deduct cost, credit transferred amount
-            if cost > 0:
-                self.player_manager.update_score(attacker_id, -cost)
-            if transferred > 0:
-                self.player_manager.update_score(target_id, -transferred)
-                self.player_manager.update_score(attacker_id, transferred)
-            self.data_manager.log_powerup_usage(
-                attacker_id, "jinx_late", target_id, question_id
-            )
-            cost_str = (
-                f" (cost you {cost} pts)"
-                if cost > 0
-                else " (free \u2014 no bonuses to lose)"
-            )
-
-            if self._get_daily_state(target_id).is_correct:
-                penalty_total = self._get_daily_state(attacker_id).jinx_penalty_total
-                if penalty_total > 0:
-                    self.player_manager.update_score(attacker_id, -penalty_total)
-                penalty_summary = self._format_jinx_penalty_summary(penalty_total)
-                penalty_suffix = f" ({penalty_summary})" if penalty_summary else ""
-                if transferred > 0:
-                    return (
-                        f"<@{attacker_id}> {self.emoji_jinxed} Late jinx on <@{target_id}>! "
-                        f"Siphoned {transferred} pts ({share_pct}%){cost_str}"
-                        f"{penalty_suffix}."
-                    )
-                return (
-                    f"<@{attacker_id}> {self.emoji_jinxed} Late jinx landed on <@{target_id}>, "
-                    f"but they had 0 pts to siphon{cost_str}{penalty_suffix}."
-                )
-
-            return (
-                f"{self.emoji_jinxed} Late jinx set on {target.name}{cost_str}! "
-                f"You'll siphon {share_pct}% of their points when they answer, "
-                f"but lose {penalty_per_wrong_guess} pts per wrong guess they make."
-            )
-
-        # --- Normal daytime path ---
         transition = self._reduce_powerup(
             PowerUpEvent(
                 timestamp=None,
                 user_id=attacker_id,
-                powerup_type="jinx",
+                powerup_type="jinx_late" if is_late_day else "jinx",
                 target_user_id=target_id,
             ),
+            initial_streak=engine_streak,
         )
         self._raise_for_rejected_powerup(transition, target_id)
-        self.data_manager.log_powerup_usage(attacker_id, "jinx", target_id, question_id)
-        transferred = transition.jinx_transfer
+        self.data_manager.log_powerup_usage(
+            attacker_id, "jinx_late" if is_late_day else "jinx", target_id, question_id
+        )
 
-        if self._get_daily_state(target_id).is_correct:
-            # Retroactive: target already answered
-            penalty_total = self._get_daily_state(attacker_id).jinx_penalty_total
-            if penalty_total > 0:
-                self.player_manager.update_score(attacker_id, -penalty_total)
+        deducted = transition.streak_deducted
+        transferred = transition.jinx_transfer
+        self.player_manager.set_streak(attacker_id, max(0, current_streak - deducted))
+        if transition.jinx_bonus_delta != 0:
+            self.player_manager.update_score(attacker_id, transition.jinx_bonus_delta)
+        if transferred > 0:
             self.player_manager.update_score(target_id, -transferred)
             self.player_manager.update_score(attacker_id, transferred)
-            penalty_summary = self._format_jinx_penalty_summary(penalty_total)
-            penalty_suffix = f" ({penalty_summary})" if penalty_summary else ""
+
+        cost_str = f"Paid {deducted} streak days."
+        if self._get_daily_state(target_id).is_correct:
+            if transferred > 0:
+                return (
+                    f"<@{attacker_id}> {self.emoji_jinxed} <@{target_id}> already "
+                    f"answered! Siphoned {transferred} pts ({share_pct}%). {cost_str}"
+                )
             return (
-                f"<@{attacker_id}> {self.emoji_jinxed} <@{target_id}> already answered — retroactive jinx! "
-                f"Siphoned {transferred} pts ({share_pct}% of their score)"
-                f"{penalty_suffix}. "
-                f"{self.emoji_silenced} You still can't answer until the hint is revealed."
+                f"<@{attacker_id}> {self.emoji_jinxed} Jinx landed on "
+                f"<@{target_id}>, but they had no points to siphon. {cost_str}"
             )
 
-        # Normal daytime path (target hasn't answered yet)
         return (
-            f"{self.emoji_silenced} Jinx activated on {target.name}! "
-            f"You'll siphon {share_pct}% of their points when they answer. "
-            f"You lose {penalty_per_wrong_guess} pts for each wrong guess they make. "
-            f"You can't answer until the hint is revealed!"
+            f"{self.emoji_jinxed} Jinx set on {target.name}! "
+            f"You'll siphon {share_pct}% of their points if they answer. "
+            f"{cost_str} Get {self.reducer.jinx_whiff_refund} back if they "
+            f"don't solve it."
         )
 
     @serialize_game_action
