@@ -135,16 +135,18 @@ class ProceduralStrategy(Strategy):
         base_time = game_state.base_time
         difficulty = game_state.difficulty
 
+        # Resters only rest after missing the question and never use attack power-ups.
+        if self.core_strategy == "Rester":
+            return self._rest_after_miss([self._create_guess(player_id, game_state)])
+
         # 1. Powerup Logic
         # Base probability of using a powerup, scaled per-strategy by difficulty.
-        # Rester: much more likely on Hard (risky to guess), less on Easy (free points).
         # Troll/Thief: slightly more active on Hard (bigger bonuses and streaks at risk).
         # Random: unaffected by difficulty.
         if self.core_strategy != "Passive":
             chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
             base_chance = chance_map.get(self.aggression, 0.0)
             diff_scale = {
-                "Rester": {"Low": 0.50, "Medium": 1.00, "High": 1.60},
                 "Troll": {"Low": 0.70, "Medium": 1.00, "High": 1.30},
                 "Thief": {"Low": 0.80, "Medium": 1.00, "High": 1.30},
             }.get(self.core_strategy, {"Low": 1.0, "Medium": 1.0, "High": 1.0})
@@ -163,9 +165,7 @@ class ProceduralStrategy(Strategy):
             # Update strategies to emit preload events if overnight balance
             # simulation is ever needed.
 
-            if self.core_strategy == "Rester":
-                p_type = "rest"
-            elif self.core_strategy == "Troll":
+            if self.core_strategy == "Troll":
                 p_type = "jinx"
                 target = self._pick_target_weighted(
                     player_id, game_state, lambda p: p.answer_streak
@@ -212,6 +212,20 @@ class ProceduralStrategy(Strategy):
         )
         return events
 
+    def _rest_after_miss(self, events: List[GameEvent]) -> List[GameEvent]:
+        """Add a rest shortly after a wrong guess; players rest when they miss."""
+        guess = next((e for e in events if isinstance(e, GuessEvent)), None)
+        if guess is not None and guess.guess_text != "answer":
+            events.append(
+                PowerUpEvent(
+                    timestamp=guess.timestamp
+                    + datetime.timedelta(minutes=random.randint(1, 5)),
+                    user_id=guess.user_id,
+                    powerup_type="rest",
+                )
+            )
+        return events
+
     def _create_guess(self, player_id, game_state, after_hint=False):
         base_time = game_state.base_time
         difficulty = game_state.difficulty
@@ -254,23 +268,21 @@ class AdaptiveStrategy(ProceduralStrategy):
     STREAK_CAP_DAYS + STEAL_STREAK_COST — meaning even after paying the cost the
     streak stays fully capped, so no bonus points are sacrificed.
 
-    Decision tree:
+    Decision tree (rest is handled separately, see below):
 
-    1. Rest  — Hard day AND own_streak >= 3 AND correctness is "Sometimes"
-               (expected miss risk on Hard outweighs points for low-accuracy players).
-               High/Usually-accuracy players skip rest entirely; the expected value
-               of guessing always wins.
-
-    2. Steal — own_streak >= STREAK_CAP_DAYS + STEAL_STREAK_COST (= 8 with defaults).
+    1. Steal — own_streak >= STREAK_CAP_DAYS + STEAL_STREAK_COST (= 8 with defaults).
                Streak is fully capped *after* paying the cost, so stealing is free.
                Target the richest player.
 
-    3. Jinx  — own_streak < steal_threshold AND best target streak >= 3.
+    2. Jinx  — own_streak < steal_threshold AND best target streak >= 3.
                No streak currency spent (only silence = ~10 pt opportunity cost).
                Net-positive transfer as long as target streak >= 3 (+5 pts minimum).
                Target the highest-streak player.
 
-    4. Default — guess only; preserve and build streak toward the steal threshold.
+    3. Default — guess only; preserve and build streak toward the steal threshold.
+
+    Rest — whatever the branch above, a wrong guess is followed by a rest, so a
+    miss freezes the streak and banks a multiplier instead of resetting.
     """
 
     # Steal is free once own streak stays capped even after paying the cost.
@@ -279,9 +291,13 @@ class AdaptiveStrategy(ProceduralStrategy):
     JINX_MIN_TARGET_STREAK = 3
 
     def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+        return self._rest_after_miss(self._decide_attack(player_id, game_state))
+
+    def _decide_attack(
+        self, player_id: str, game_state: "GameState"
+    ) -> List[GameEvent]:
         events = []
         base_time = game_state.base_time
-        difficulty = game_state.difficulty
         me = game_state.players[player_id]
 
         chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
@@ -299,16 +315,8 @@ class AdaptiveStrategy(ProceduralStrategy):
         ]
         best_target_streak = max((p.answer_streak for p in others), default=0)
 
-        # 1. Rest: only for low-accuracy players on hard days with a streak to protect.
-        acc_map = {"Perfect": 1.0, "High": 0.98, "Usually": 0.90, "Sometimes": 0.60}
-        my_accuracy = acc_map.get(self.correctness, 0.90) + DIFFICULTY_ACC_MODIFIER.get(
-            difficulty, 0.0
-        )
-        if difficulty == "High" and me.answer_streak >= 3 and my_accuracy < 0.75:
-            powerup_type = "rest"
-
-        # 2. Steal: own streak is above the free-spend threshold.
-        elif me.answer_streak >= self.STEAL_THRESHOLD:
+        # 1. Steal: own streak is above the free-spend threshold.
+        if me.answer_streak >= self.STEAL_THRESHOLD:
             powerup_type = "steal"
 
             # Prioritise players waking up from rest — their pending multiplier makes
@@ -324,26 +332,16 @@ class AdaptiveStrategy(ProceduralStrategy):
 
             target = self._pick_target_weighted(player_id, game_state, steal_weight)
 
-        # 3. Jinx: below steal threshold, but a worthwhile target exists.
+        # 2. Jinx: below steal threshold, but a worthwhile target exists.
         elif best_target_streak >= self.JINX_MIN_TARGET_STREAK:
             powerup_type = "jinx"
             target = self._pick_target_weighted(
                 player_id, game_state, lambda p: p.answer_streak
             )
 
-        # 4. Default: no action — build streak toward steal threshold.
+        # 3. Default: no action — build streak toward steal threshold.
         else:
             return [self._create_guess(player_id, game_state)]
-
-        if powerup_type == "rest":
-            events.append(
-                PowerUpEvent(
-                    timestamp=self._create_powerup_time(base_time),
-                    user_id=player_id,
-                    powerup_type="rest",
-                )
-            )
-            return events  # Resting players skip guessing for the day
 
         if target:
             events.append(
