@@ -68,11 +68,10 @@ You get **one attack power-up per day** (currently just jinx; steal is temporari
 
 **Skip today without losing your streak.** Your streak is frozen — it won't reset, but it won't grow either.
 
-**Bonus:** Earn stacking multipliers on your next correct answer. Each rest day adds **20%** to the multiplier:
-- 1 rest day = ×1.2 (20% bonus)
-- 2 rest days = ×1.4 (40% bonus)
-- 3 rest days = ×1.6 (60% bonus)
-- etc.
+**Bonus:** Earn stacking multipliers on your next correct answer. Each rest day adds **10%** if you're in first place, scaling up to **50%** if you're in last place (based on the standings when you rest — season standings during a season):
+- Mid-pack rest = about +30%
+- Resting twice in a row adds both bonuses together (e.g. 2 rests from last place = ×2.0)
+- The lower your rank, the bigger the boost, so resting is a way to climb back up.
 
 The bonus applies to your **entire score** (base + all bonuses) on the next day you answer correctly, then resets. The extra points from the rest bonus are **immune to jinx** — a jinx never takes a share of them.
 
@@ -104,7 +103,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 /answer <guess>        Submit a guess (private)
 /game status           Time until next event; your score & streak
 /game profile          Your personal stats and accuracy
-/power rest            Skip today, freeze streak, earn ×1.2 tomorrow
+/power rest            Skip today, freeze streak, earn a rank-scaled multiplier tomorrow
 /power jinx @...       Pay 2 streak days; siphon 25% of their score
 ```
 

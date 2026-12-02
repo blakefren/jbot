@@ -78,6 +78,7 @@ class PowerUpManager(BaseManager):
         self.player_manager = player_manager
         self.data_manager = data_manager
         _config = config or ConfigReader()
+        self.config = _config
         self.reducer = DailyGameReducer(_config)
         # Config-driven constants
         self.emoji_jinxed = _config.get("JBOT_EMOJI_JINXED", "🥶")
@@ -242,13 +243,54 @@ class PowerUpManager(BaseManager):
 
         return messages
 
-    def _reduce_powerup(self, event: PowerUpEvent, initial_streak: int = 0):
+    def _reduce_powerup(
+        self,
+        event: PowerUpEvent,
+        initial_streak: int = 0,
+        rest_rank_fraction: float = 0.0,
+    ):
         """Apply a copy-on-write power-up reduction and retain its next state."""
         result = self.reducer.reduce_powerup(
-            self.daily_state, event, initial_streak=initial_streak
+            self.daily_state,
+            event,
+            initial_streak=initial_streak,
+            rest_rank_fraction=rest_rank_fraction,
         )
         self._adopt_daily_state(result.daily_state)
         return result.transition
+
+    def _rest_rank_fraction(self, player_id: str) -> float:
+        """Return 0.0 (1st) to 1.0 (last) for the player's current standing.
+
+        Uses season scores when a season is active, else all-time scores, like
+        RolesGameMode. Ties share the better rank. A player missing from the
+        standings (inactive or no season row) is ranked by their own score
+        (all-time) or 0 (season).
+        """
+        scores = None
+        absent_score = 0
+        if self.config.is_seasons_enabled():
+            season = self.data_manager.get_current_season()
+            if season:
+                season_scores = self.data_manager.get_season_scores(
+                    season.season_id, limit=1000
+                )
+                if season_scores:
+                    scores = {str(s.player_id): s.points for s in season_scores}
+        if scores is None:
+            scores = {
+                str(row["id"]): row["score"]
+                for row in self.data_manager.get_player_scores()
+            }
+            player = self.player_manager.get_player(player_id)
+            absent_score = player.score if player else 0
+
+        player_id = str(player_id)
+        own_score = scores.setdefault(player_id, absent_score)
+        if len(scores) <= 1:
+            return 0.0
+        rank = 1 + sum(1 for score in scores.values() if score > own_score)
+        return (rank - 1) / (len(scores) - 1)
 
     def reduce_end_of_day(
         self,
@@ -701,7 +743,8 @@ class PowerUpManager(BaseManager):
     ) -> tuple[str, str]:
         """
         Activate rest for a player. They opt out of today's scoring in exchange for
-        a frozen streak and a 1.2x multiplier on tomorrow's earned score.
+        a frozen streak and a rank-scaled multiplier on their next earned score
+        (lower-ranked players get a larger boost).
 
         Args:
             player_id: The player resting.
@@ -734,6 +777,7 @@ class PowerUpManager(BaseManager):
                 user_id=player_id,
                 powerup_type="rest",
             ),
+            rest_rank_fraction=self._rest_rank_fraction(player_id),
         )
         whiffed_jinx_id = transition.whiffed_jinx_id
         whiffed_steal_id = transition.whiffed_steal_id

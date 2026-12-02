@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from src.core.daily_game_simulator import DailyGameSimulator
 from src.core.player import Player
 from src.core.events import GameEvent, GuessEvent, PowerUpEvent
+from src.core.game_reducer import DailyGameReducer
 
 # --- Configuration ---
 SIMULATION_DAYS = 28  # 1 month for seasonal + quicker simulations
@@ -39,7 +40,21 @@ class MockQuestion:
 
 
 config = ConfigReader()
-REST_MULTIPLIER = float(config.get("JBOT_REST_MULTIPLIER", "0.2"))
+REDUCER = DailyGameReducer(config)
+
+
+def rest_rank_fractions(scores: dict[str, int]) -> dict[str, float]:
+    """Map each player to 0.0 (1st) .. 1.0 (last); ties share the better rank."""
+    if len(scores) <= 1:
+        return {pid: 0.0 for pid in scores}
+    descending = sorted(scores.values(), reverse=True)
+    first_index = {}
+    for index, score in enumerate(descending):
+        first_index.setdefault(score, index)
+    return {
+        pid: first_index[score] / (len(scores) - 1) for pid, score in scores.items()
+    }
+
 
 # Streak day at which the bonus is fully capped (no more marginal value from streak).
 # Above this, rest/steal is preferred over protecting a streak that's already maxed out.
@@ -494,6 +509,9 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         # Determine Correct Answer
         question_answers = ["answer"]
 
+        # Rank at rest time uses start-of-day standings, as in live play.
+        rest_fractions = rest_rank_fractions({p.id: p.score for p in players.values()})
+
         # Run Simulator
         simulator = DailyGameSimulator(
             question=MockQuestion("What is the answer?", clue_value=clue_value),
@@ -540,7 +558,9 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         # Increment pending multiplier for players who rested today (stacking)
         for pid in resting_pids:
             if pid in players:
-                players[pid].pending_rest_multiplier += REST_MULTIPLIER
+                players[pid].pending_rest_multiplier += REDUCER.rest_increment(
+                    rest_fractions[pid]
+                )
 
         # Carry resting set forward so tomorrow's strategies can target wakers.
         prev_resting_pids = resting_pids

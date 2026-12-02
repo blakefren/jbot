@@ -173,7 +173,7 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 ### Behavior
 
 1. The player's streak is **frozen** — neither incremented nor reset.
-2. The **pending rest multiplier** is incremented by `JBOT_REST_MULTIPLIER` (default 0.2 = 20%). Multiple consecutive rests stack: 1 rest = +0.2, 2 rests = +0.4, 3 rests = +0.6, etc.
+2. The **pending rest multiplier** is incremented by a rank-scaled amount: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in `(rank - 1) / (players - 1)`. Equal values disable scaling. Rank is sampled at rest time from season scores (seasons enabled with an active season) or all-time scores (28-day-active players, as for roles); ties share the better rank. Multiple rests stack additively, e.g. two rests from last place = +1.0.
 3. The accumulated multiplier is applied to the player's next correct answer: `round(points × pending_multiplier)`.
 4. Once applied, the multiplier resets to 0.0.
 5. Any **incoming jinx** is cancelled, with a public announcement. The jinxer's costs remain paid — if early, they stay silenced until the hint; if late, any bonuses already stripped as the jinx cost are not refunded.
@@ -185,12 +185,12 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 
 | Scenario | Expected Result |
 |---|---|
-| Rest with no incoming attacks | Streak frozen, multiplier incremented by 0.2, answer revealed privately |
+| Rest with no incoming attacks | Streak frozen, multiplier incremented by 0.1 (1st) to 0.5 (last) by rank, answer revealed privately |
 | Rest with incoming jinx | Jinx cancelled (public announcement), jinxer still pays their cost (silenced if early; bonuses forfeited if late) |
 | Rest with incoming steal | Steal cancelled (public announcement), thief's streak cost is forfeit |
 | Player tries to rest after answering | Blocked — already answered today |
 | Player tries to rest twice in one day | Blocked — already resting today |
-| Player rests 2 days in a row | Multiplier = 0.4, next answer gets ×1.4 bonus (1.0 + 0.4) |
+| Player rests 2 days in a row | Increments add: e.g. last place twice = 1.0, next answer gets ×2.0 (1.0 + 1.0) |
 | Player rests, then uses jinx | Allowed — rest is independent from attack powerups |
 | Player uses steal, then rests | Allowed — rest is independent from attack powerups |
 
@@ -370,7 +370,8 @@ Unlike `jinx_late`, there is no separate `steal_late` DB type. The late-day stre
 
 | Key | Default | Effect |
 |---|---|---|
-| `JBOT_REST_MULTIPLIER` | `0.2` | Score multiplier applied on the resting player's next correct answer |
+| `JBOT_REST_MULTIPLIER` | `0.1` | Multiplier a rest adds for the 1st-ranked player (applied on the next correct answer) |
+| `JBOT_REST_MULTIPLIER_BOTTOM` | `0.5` | Multiplier a rest adds for the last-ranked player; falls back to `JBOT_REST_MULTIPLIER` (no scaling) if unset |
 | `JBOT_STEAL_STREAK_COST` | `3` | Streak days deducted for a forward steal |
 | `JBOT_RETRO_STEAL_STREAK_COST` | `5` | Streak days deducted for a retroactive steal |
 | `JBOT_JINX_SHARE_RATIO` | `0.25` | Fraction of target's total `score_earned` siphoned by jinx |

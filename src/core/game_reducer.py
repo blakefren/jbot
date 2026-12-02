@@ -84,7 +84,13 @@ class DailyGameReducer:
         self.jinx_share_ratio = float(config.get("JBOT_JINX_SHARE_RATIO", "0.25"))
         self.jinx_streak_cost = int(config.get("JBOT_JINX_STREAK_COST", "2") or "2")
         self.jinx_whiff_refund = int(config.get("JBOT_JINX_WHIFF_REFUND", "1") or "1")
+        # Per-rest increment: top is paid at 1st place, bottom at last place. Equal
+        # values (the default when BOTTOM is unset) mean no rank scaling.
         self.rest_multiplier = float(config.get("JBOT_REST_MULTIPLIER", "0.2") or "0.2")
+        self.rest_multiplier_bottom = float(
+            config.get("JBOT_REST_MULTIPLIER_BOTTOM", str(self.rest_multiplier))
+            or self.rest_multiplier
+        )
         self.steal_streak_cost = int(config.get("JBOT_STEAL_STREAK_COST", "3") or "3")
         self.retro_steal_streak_cost = int(
             config.get("JBOT_RETRO_STEAL_STREAK_COST", "5") or "5"
@@ -209,11 +215,19 @@ class DailyGameReducer:
             thief_state.score_stolen += stolen
         return stolen
 
+    def rest_increment(self, rank_fraction: float = 0.0) -> float:
+        """Multiplier a single rest adds; rank_fraction is 0.0 (1st) to 1.0 (last)."""
+        fraction = min(1.0, max(0.0, rank_fraction))
+        return self.rest_multiplier + (
+            (self.rest_multiplier_bottom - self.rest_multiplier) * fraction
+        )
+
     def reduce_powerup(
         self,
         daily_state: Mapping[str, DailyPlayerState],
         event: PowerUpEvent,
         initial_streak: int = 0,
+        rest_rank_fraction: float = 0.0,
     ) -> ReducerResult:
         """Return the next state and effects for a power-up event."""
         draft = _DraftState(daily_state)
@@ -243,7 +257,9 @@ class DailyGameReducer:
             return ReducerResult(
                 draft.states,
                 PowerUpTransition(
-                    pending_rest_multiplier_increment=self.rest_multiplier,
+                    pending_rest_multiplier_increment=self.rest_increment(
+                        rest_rank_fraction
+                    ),
                     whiffed_jinx_id=whiffed_jinx_id,
                     whiffed_steal_id=whiffed_steal_id,
                 ),

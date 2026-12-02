@@ -23,9 +23,12 @@ def make_config(
     jinx_streak_cost=2,
     jinx_whiff_refund=1,
     rest_multiplier=0.2,
+    rest_multiplier_bottom=None,
+    seasons_enabled=False,
 ):
     """Return a MagicMock ConfigReader pre-loaded with standard test values."""
     cfg = MagicMock()
+    cfg.is_seasons_enabled.return_value = seasons_enabled
 
     values = {
         "JBOT_STEAL_STREAK_COST": str(steal_cost),
@@ -39,6 +42,11 @@ def make_config(
         "JBOT_BONUS_FASTEST_CSV": "10,5,1",
         "JBOT_BONUS_TRY_CSV": "20,10,5",
         "JBOT_REST_MULTIPLIER": str(rest_multiplier),
+        **(
+            {}
+            if rest_multiplier_bottom is None
+            else {"JBOT_REST_MULTIPLIER_BOTTOM": str(rest_multiplier_bottom)}
+        ),
         "JBOT_EMOJI_FASTEST": "🥇",
         "JBOT_EMOJI_FASTEST_CSV": "🥇,🥈,🥉",
         "JBOT_EMOJI_FIRST_TRY": "🎯",

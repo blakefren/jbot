@@ -131,7 +131,7 @@ As your partner, I will adhere to the following principles:
         - **Scheduling**: `JBOT_MORNING_TIME`, `JBOT_REMINDER_TIME`, `JBOT_EVENING_TIME` (in `.env`)
         - **Question Sources**: All configured in `sources.toml` - no dataset settings in `.env`
         - **Scoring/Bonuses**: `JBOT_BONUS_TRY_CSV`, `JBOT_BONUS_FASTEST_CSV`, `JBOT_BONUS_BEFORE_HINT`, `JBOT_BONUS_STREAK_PER_DAY`, `JBOT_BONUS_STREAK_CAP` (in `.env`)
-        - **Power-ups**: `JBOT_REST_MULTIPLIER`, `JBOT_STEAL_STREAK_COST`, `JBOT_RETRO_STEAL_STREAK_COST` (streak cost for retroactive steal, default 5), `JBOT_JINX_SHARE_RATIO` (fraction of earned points transferred by jinx, default 0.25), `JBOT_JINX_STREAK_COST` (streak days paid by the attacker, default 2), and `JBOT_JINX_WHIFF_REFUND` (streak days refunded at end of day if the target did not solve, default 1) (in `.env`)
+        - **Power-ups**: `JBOT_REST_MULTIPLIER` (rest increment for 1st place, default 0.1), `JBOT_REST_MULTIPLIER_BOTTOM` (increment for last place, default 0.5; equal values disable rank scaling) `JBOT_STEAL_STREAK_COST`, `JBOT_RETRO_STEAL_STREAK_COST` (streak cost for retroactive steal, default 5), `JBOT_JINX_SHARE_RATIO` (fraction of earned points transferred by jinx, default 0.25), `JBOT_JINX_STREAK_COST` (streak days paid by the attacker, default 2), and `JBOT_JINX_WHIFF_REFUND` (streak days refunded at end of day if the target did not solve, default 1) (in `.env`)
         - **Behavior**: `JBOT_TAG_UNANSWERED_PLAYERS` — whether to @-mention players who haven't answered in the reminder message
         - **Emojis**: `JBOT_EMOJI_*` keys for all in-game emoji (fastest, streak, before-hint, jinxed, silenced, rest, etc.)
         - **Discord**: Bot tokens, role names (in `.env`)

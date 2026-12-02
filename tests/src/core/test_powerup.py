@@ -137,6 +137,68 @@ class TestRestBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["1"].score, 135)
         self.assertTrue(any("+35" in message for message in messages))
 
+    def _rank_scaled_manager(self, **config_kwargs):
+        """Manager with a 0.1 (1st) to 0.5 (last) rest range."""
+        config = _make_config(
+            rest_multiplier=0.1, rest_multiplier_bottom=0.5, **config_kwargs
+        )
+        return PowerUpManager(self.player_manager, self.data_manager, config)
+
+    def _seed_all_time_ranks(self, scores):
+        """Give each player a score and recent activity so they are on the board."""
+        for player_id, score in scores.items():
+            self.data_manager.update_lifetime_stats(player_id, score=score)
+            self.stack.answer_on_earlier_day(player_id)
+
+    def test_rest_multiplier_scales_with_all_time_rank(self):
+        """First place earns the top increment, last place the bottom, middle between."""
+        self._seed_all_time_ranks({"1": 300, "2": 200, "3": 100})
+        manager = self._rank_scaled_manager()
+
+        for player_id in ("1", "2", "3"):
+            manager.rest(player_id, self.qid, "Ans")
+
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("1"), 0.1)
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("2"), 0.3)
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("3"), 0.5)
+
+    def test_rest_multiplier_ties_share_better_rank_and_stack(self):
+        """Tied players get the better rank's increment; consecutive rests add up."""
+        self._seed_all_time_ranks({"1": 300, "2": 100, "3": 100})
+        manager = self._rank_scaled_manager()
+
+        manager.rest("2", self.qid, "Ans")
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("2"), 0.3)
+
+        manager.reset_daily_state()
+        manager.rest("2", self.qid, "Ans")
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("2"), 0.6)
+
+    def test_rest_multiplier_uses_season_score_when_season_active(self):
+        """With seasons on, season points (not all-time score) decide the rank."""
+        self._seed_all_time_ranks({"1": 500, "2": 100, "3": 300})
+        season_id = self.data_manager.create_season("S", "2000-01-01", "2999-12-31")
+        for player_id, points in {"1": 10, "2": 50, "3": 30}.items():
+            self.data_manager.update_season_score(player_id, season_id, points=points)
+        manager = self._rank_scaled_manager(seasons_enabled=True)
+
+        manager.rest("1", self.qid, "Ans")
+
+        self.assertAlmostEqual(self.data_manager.get_pending_multiplier("1"), 0.5)
+
+    def test_rest_multiplier_sole_player_gets_top_increment(self):
+        """A lone player has no meaningful rank and gets the top increment."""
+        stack = make_stack(self, [("9", "Solo", 50, 0)])
+        manager = PowerUpManager(
+            stack.player_manager,
+            stack.data_manager,
+            _make_config(rest_multiplier=0.1, rest_multiplier_bottom=0.5),
+        )
+
+        manager.rest("9", stack.question_id, "Ans")
+
+        self.assertAlmostEqual(stack.data_manager.get_pending_multiplier("9"), 0.1)
+
     def test_rest_jinx_cost_not_refunded_immediately(self):
         """A jinx cancelled by the target resting keeps its cost until end-of-day refund."""
         self.manager.jinx("1", "2", self.qid)

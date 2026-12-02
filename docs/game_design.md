@@ -111,7 +111,7 @@ See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specifica
 
 ### 😴 Rest
 
-Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by a configurable amount (`JBOT_REST_MULTIPLIER`, default 0.2). Multiple consecutive rests stack linearly: 1 rest = +0.2, 2 rests = +0.4, 3 rests = +0.6. The accumulated multiplier is applied to your next correct answer, then reset. Today's answer is privately revealed to you.
+Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your next correct answer, then reset. Today's answer is privately revealed to you.
 
 Rest also acts as a **shield**: any pending incoming jinx or steal against you is cancelled when you rest. The attacker's costs are not refunded.
 
