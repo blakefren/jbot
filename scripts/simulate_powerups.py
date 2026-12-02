@@ -12,6 +12,7 @@ from src.core.daily_game_simulator import DailyGameSimulator
 from src.core.player import Player
 from src.core.events import GameEvent, GuessEvent, PowerUpEvent
 from src.core.game_reducer import DailyGameReducer
+from src.core.scoring import ScoreCalculator
 
 # --- Configuration ---
 SIMULATION_DAYS = 28  # 1 month for seasonal + quicker simulations
@@ -41,6 +42,12 @@ class MockQuestion:
 
 config = ConfigReader()
 REDUCER = DailyGameReducer(config)
+SCORER = ScoreCalculator(config)
+
+# Prior used when estimating a player's solve rate from the sim's history:
+# PRIOR_SOLVES solved out of PRIOR_DAYS days before any observations.
+PRIOR_SOLVES = 4
+PRIOR_DAYS = 5
 
 
 def rest_rank_fractions(scores: dict[str, int]) -> dict[str, float]:
@@ -56,15 +63,6 @@ def rest_rank_fractions(scores: dict[str, int]) -> dict[str, float]:
     }
 
 
-# Streak day at which the bonus is fully capped (no more marginal value from streak).
-# Above this, rest/steal is preferred over protecting a streak that's already maxed out.
-STREAK_CAP_DAYS = int(config.get("JBOT_BONUS_STREAK_CAP")) // int(
-    config.get("JBOT_BONUS_STREAK_PER_DAY")
-)
-# Steal streak penalty. Removed from .env.template with the steal UI; the reducer's
-# default is used unless the environment still provides a value.
-STEAL_STREAK_COST = int(config.get("JBOT_STEAL_STREAK_COST", "3"))
-
 # --- Strategies ---
 
 
@@ -73,23 +71,26 @@ class Strategy:
         self.name = name
 
     def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
+        """Phase 1: guess and rest events. Rests are visible to attackers in phase 2."""
         raise NotImplementedError
 
-    def _pick_target_weighted(self, my_id, game_state, weight_func):
-        others = [
-            p
-            for p in game_state.players.values()
-            if p.id != my_id and not p.id.startswith("benchmark")
-        ]
+    def decide_attack(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
+        """Phase 2: attack events, chosen once every player's rest is known."""
+        return []
+
+    def _pick_target_weighted(self, my_id, game_state, weight_func, kind, at):
+        others = game_state.eligible_targets(my_id, kind, at)
         if not others:
             return None
 
         weights = [max(0, weight_func(p)) for p in others]
         total_weight = sum(weights)
         if total_weight == 0:
-            return random.choice(others).id
-
-        return random.choices(others, weights=weights, k=1)[0].id
+            target = random.choice(others).id
+        else:
+            target = random.choices(others, weights=weights, k=1)[0].id
+        game_state.claim_target(target, kind)
+        return target
 
     def _create_powerup_time(self, base_time):
         """
@@ -129,11 +130,13 @@ class ProceduralStrategy(Strategy):
         self.correctness = correctness  # High, Usually, Sometimes
         self.aggression = aggression  # Aggressive, Frequent, Rarely
         self.core_strategy = core_strategy  # Troll, Rester, Thief, Random, Passive
+        # Attack chosen in decide_action, resolved in decide_attack (one instance per player).
+        self._attack_type = None
 
     def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
         events = []
-        base_time = game_state.base_time
         difficulty = game_state.difficulty
+        self._attack_type = None
 
         # Resters only rest after missing the question and never use attack power-ups.
         if self.core_strategy == "Rester":
@@ -155,62 +158,64 @@ class ProceduralStrategy(Strategy):
         else:
             use_powerup = False
 
-        p_type = None  # Track chosen powerup — used to apply post-jinx silence
         if use_powerup:
-            target = None
             # TODO: Simulation only emits live-day powerup types ("jinx", "steal",
             # "rest"). It does not model overnight preloading ("jinx_preload",
             # "steal_preload"), so the streak_delta double-count guard and
             # retro-preload interaction in the simulator are not exercised here.
             # Update strategies to emit preload events if overnight balance
             # simulation is ever needed.
-
+            p_type = None
             if self.core_strategy == "Troll":
                 p_type = "jinx"
-                target = self._pick_target_weighted(
-                    player_id, game_state, lambda p: p.answer_streak
-                )
             elif self.core_strategy == "Thief":
                 p_type = "steal"
-                target = self._pick_target_weighted(
-                    player_id, game_state, lambda p: p.score
-                )
             elif self.core_strategy == "Random":
                 r = random.random()
-                if r < 0.33:
-                    p_type = "rest"
-                elif r < 0.66:
-                    p_type = "jinx"
-                    target = self._pick_target_weighted(
-                        player_id, game_state, lambda p: p.answer_streak
-                    )
-                else:
-                    p_type = "steal"
-                    target = self._pick_target_weighted(
-                        player_id, game_state, lambda p: p.score
-                    )
+                p_type = "rest" if r < 0.33 else "jinx" if r < 0.66 else "steal"
 
-            if p_type in ["jinx", "steal"] and not target:
-                pass
-            else:
-                events.append(
-                    PowerUpEvent(
-                        timestamp=self._create_powerup_time(base_time),
-                        user_id=player_id,
-                        powerup_type=p_type,
-                        target_user_id=target,
-                    )
-                )
+            if p_type == "rest":
                 # Resting players skip guessing for the day
-                if p_type == "rest":
-                    return events
+                return [
+                    PowerUpEvent(
+                        timestamp=self._create_powerup_time(game_state.base_time),
+                        user_id=player_id,
+                        powerup_type="rest",
+                    )
+                ]
+            # Live requires enough streak days to pay for a jinx.
+            can_jinx = (
+                game_state.players[player_id].answer_streak >= REDUCER.jinx_streak_cost
+            )
+            if p_type == "steal" or (p_type == "jinx" and can_jinx):
+                self._attack_type = p_type
 
         # 2. Guess Logic
-        # Silenced players (jinx users) must answer after hint is revealed.
-        events.append(
-            self._create_guess(player_id, game_state, after_hint=(p_type == "jinx"))
-        )
+        events.append(self._create_guess(player_id, game_state))
         return events
+
+    def decide_attack(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+        if self._attack_type is None:
+            return []
+        timestamp = self._create_powerup_time(game_state.base_time)
+        weight = (
+            (lambda p: p.answer_streak)
+            if self._attack_type == "jinx"
+            else (lambda p: p.score)
+        )
+        target = self._pick_target_weighted(
+            player_id, game_state, weight, self._attack_type, timestamp
+        )
+        if target is None:
+            return []
+        return [
+            PowerUpEvent(
+                timestamp=timestamp,
+                user_id=player_id,
+                powerup_type=self._attack_type,
+                target_user_id=target,
+            )
+        ]
 
     def _rest_after_miss(self, events: List[GameEvent]) -> List[GameEvent]:
         """Add a rest shortly after a wrong guess; players rest when they miss."""
@@ -226,17 +231,12 @@ class ProceduralStrategy(Strategy):
             )
         return events
 
-    def _create_guess(self, player_id, game_state, after_hint=False):
+    def _create_guess(self, player_id, game_state):
         base_time = game_state.base_time
         difficulty = game_state.difficulty
 
-        # Silenced players (jinx users) cannot answer until hint is revealed.
-        # This mirrors can_answer() in the live game which blocks silenced players pre-hint.
-        if after_hint:
-            hint_time = base_time + datetime.timedelta(hours=HINT_DELAY_HOURS)
-            timestamp = hint_time + datetime.timedelta(minutes=random.randint(0, 30))
         # Speed
-        elif self.speed == "Fast":
+        if self.speed == "Fast":
             # 0-5 mins
             delta = datetime.timedelta(minutes=random.randint(0, 5))
             timestamp = base_time + delta
@@ -260,106 +260,89 @@ class ProceduralStrategy(Strategy):
 
 class AdaptiveStrategy(ProceduralStrategy):
     """
-    Represents near-optimal powerup usage. Fires with probability from self.aggression
-    (Aggressive=95%, Frequent=50%, Rarely=10%) — no difficulty or trait scaling.
+    Look-forward jinx strategy. Fires with probability from self.aggression
+    (Aggressive=95%, Frequent=50%, Rarely=10%) and then jinxes only when the best
+    target has a positive expected net value:
 
-    Streak is treated as a secondary currency earned through consistent play.
-    The steal cost (STEAL_STREAK_COST days) is only "free" once own streak exceeds
-    STREAK_CAP_DAYS + STEAL_STREAK_COST — meaning even after paying the cost the
-    streak stays fully capped, so no bonus points are sacrificed.
+        gain = P(target solves) * share_ratio * (clue value + target's streak bonus)
+        cost = future streak bonus points sacrificed by paying the jinx streak cost,
+               net of the whiff refund
 
-    Decision tree (rest is handled separately, see below):
-
-    1. Steal — own_streak >= STREAK_CAP_DAYS + STEAL_STREAK_COST (= 8 with defaults).
-               Streak is fully capped *after* paying the cost, so stealing is free.
-               Target the richest player.
-
-    2. Jinx  — own_streak < steal_threshold AND best target streak >= 3.
-               No streak currency spent (only silence = ~10 pt opportunity cost).
-               Net-positive transfer as long as target streak >= 3 (+5 pts minimum).
-               Target the highest-streak player.
-
-    3. Default — guess only; preserve and build streak toward the steal threshold.
+    The streak cost is a permanent offset: every future correct answer earns
+    `cost_days * per_day` fewer streak points until the cap makes it irrelevant, so
+    the cost is summed over the days left. Solve rates come from the sim's history.
+    Other bonuses (try, fastest) are ignored on both sides.
 
     Rest — whatever the branch above, a wrong guess is followed by a rest, so a
     miss freezes the streak and banks a multiplier instead of resetting.
     """
 
-    # Steal is free once own streak stays capped even after paying the cost.
-    STEAL_THRESHOLD = STREAK_CAP_DAYS + STEAL_STREAK_COST
-    # Jinx is net-positive when target transfers at least one increment above silence cost.
-    JINX_MIN_TARGET_STREAK = 3
-
     def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
-        return self._rest_after_miss(self._decide_attack(player_id, game_state))
+        return self._rest_after_miss([self._create_guess(player_id, game_state)])
 
-    def _decide_attack(
-        self, player_id: str, game_state: "GameState"
-    ) -> List[GameEvent]:
-        events = []
-        base_time = game_state.base_time
-        me = game_state.players[player_id]
-
+    def decide_attack(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
         chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
         if random.random() > chance_map.get(self.aggression, 0.50):
-            return [self._create_guess(player_id, game_state)]
+            return []
 
-        powerup_type = None
-        target = None
+        timestamp = self._create_powerup_time(game_state.base_time)
+        target = self._best_jinx_target(player_id, game_state, timestamp)
+        if target is None:
+            return []
 
-        # Best target streak (excluding benchmarks) for jinx threshold check.
-        others = [
-            p
-            for p in game_state.players.values()
-            if p.id != player_id and not p.id.startswith("benchmark")
-        ]
-        best_target_streak = max((p.answer_streak for p in others), default=0)
-
-        # 1. Steal: own streak is above the free-spend threshold.
-        if me.answer_streak >= self.STEAL_THRESHOLD:
-            powerup_type = "steal"
-
-            # Prioritise players waking up from rest — their pending multiplier makes
-            # their bonus pool much larger (rest bonus itself is stealable).
-            # Weight = pending_rest_multiplier bonus on expected score if waker,
-            # else fall back to raw score as a proxy for likely bonuses.
-            def steal_weight(p):
-                if p.pending_rest_multiplier > 0.0:
-                    # Waker: their score_earned tomorrow gets a ×(1.0 + multiplier) bonus on top,
-                    # all of which is stealable. Heavily prefer these targets.
-                    return p.score * (1.0 + p.pending_rest_multiplier) * 3
-                return p.score
-
-            target = self._pick_target_weighted(player_id, game_state, steal_weight)
-
-        # 2. Jinx: below steal threshold, but a worthwhile target exists.
-        elif best_target_streak >= self.JINX_MIN_TARGET_STREAK:
-            powerup_type = "jinx"
-            target = self._pick_target_weighted(
-                player_id, game_state, lambda p: p.answer_streak
+        game_state.claim_target(target, "jinx")
+        return [
+            PowerUpEvent(
+                timestamp=timestamp,
+                user_id=player_id,
+                powerup_type="jinx",
+                target_user_id=target,
             )
+        ]
 
-        # 3. Default: no action — build streak toward steal threshold.
-        else:
-            return [self._create_guess(player_id, game_state)]
+    @staticmethod
+    def _future_streak_points(streak: int, solve_rate: float, days_left: int) -> float:
+        """Expected streak bonus points over the remaining days starting from `streak`."""
+        return sum(
+            solve_rate * SCORER.get_streak_bonus(round(streak + 1 + day * solve_rate))
+            for day in range(days_left)
+        )
 
-        if target:
-            events.append(
-                PowerUpEvent(
-                    timestamp=self._create_powerup_time(base_time),
-                    user_id=player_id,
-                    powerup_type=powerup_type,
-                    target_user_id=target,
+    def _best_jinx_target(self, player_id: str, game_state: "GameState", at):
+        """Return the target id with the highest positive net value, else None."""
+        me = game_state.players[player_id]
+        cost_days = REDUCER.jinx_streak_cost
+        if me.answer_streak < cost_days:
+            return None
+
+        my_rate = game_state.solve_rate(player_id)
+        days_left = game_state.days_left
+        keep = self._future_streak_points(me.answer_streak, my_rate, days_left)
+        paid = self._future_streak_points(
+            me.answer_streak - cost_days, my_rate, days_left
+        )
+        refunded = self._future_streak_points(
+            me.answer_streak - cost_days + REDUCER.jinx_whiff_refund,
+            my_rate,
+            days_left,
+        )
+
+        best_target, best_net = None, 0.0
+        for target in game_state.eligible_targets(player_id, "jinx", at):
+            solve_rate = game_state.solve_rate(target.id)
+            gain = (
+                solve_rate
+                * REDUCER.jinx_share_ratio
+                * (
+                    game_state.clue_value
+                    + SCORER.get_streak_bonus(target.answer_streak + 1)
                 )
             )
-
-        # Silenced players (jinx users) must answer after hint is revealed.
-        events.append(
-            self._create_guess(
-                player_id, game_state, after_hint=(powerup_type == "jinx")
-            )
-        )
-        return events
+            streak_cost = keep - (solve_rate * paid + (1 - solve_rate) * refunded)
+            net = gain - streak_cost
+            if net > best_net:
+                best_target, best_net = target.id, net
+        return best_target
 
 
 # --- Game State Wrapper ---
@@ -369,16 +352,47 @@ class GameState:
         players: Dict[str, Player],
         base_time: datetime.datetime,
         difficulty: str = "Medium",
-        resting_today: set = None,
+        clue_value: int = 100,
+        days_left: int = 1,
+        solve_counts: Dict[str, int] = None,
+        days_observed: int = 0,
     ):
         self.players = players
         self.base_time = base_time
         self.difficulty = (
             difficulty  # "Low", "Medium", or "High" — visible to all strategies
         )
-        # IDs of players who chose to rest *today* — visible to all strategies so
-        # they can target wakers on tomorrow's steal decision.
-        self.resting_today: set = resting_today or set()
+        self.clue_value = clue_value
+        self.days_left = days_left  # Including today
+        self.solve_counts = solve_counts if solve_counts is not None else {}
+        self.days_observed = days_observed
+        # A player can be the target of one jinx and one steal per day.
+        self.claimed_targets: Dict[str, set] = {"jinx": set(), "steal": set()}
+        # When each resting player rested today; resters can't be targeted afterwards.
+        self.rest_times: Dict[str, datetime.datetime] = {}
+
+    def solve_rate(self, player_id: str) -> float:
+        """Share of past days the player solved, smoothed with a prior."""
+        return (self.solve_counts.get(player_id, 0) + PRIOR_SOLVES) / (
+            self.days_observed + PRIOR_DAYS
+        )
+
+    def eligible_targets(
+        self, attacker_id: str, kind: str, at: datetime.datetime
+    ) -> List[Player]:
+        """Players an attacker could pick at time `at`: not claimed, not yet resting."""
+        claimed = self.claimed_targets[kind]
+        return [
+            p
+            for p in self.players.values()
+            if p.id != attacker_id
+            and not p.id.startswith("benchmark")
+            and p.id not in claimed
+            and not (p.id in self.rest_times and self.rest_times[p.id] < at)
+        ]
+
+    def claim_target(self, target_id: str, kind: str) -> None:
+        self.claimed_targets[kind].add(target_id)
 
 
 # --- Simulation Engine ---
@@ -477,13 +491,16 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     # 2. Daily Loop
     current_date = datetime.date(2024, 1, 1)
     daily_records = []  # Per-day observations for difficulty analysis
-    prev_resting_pids: set = set()  # Players who rested yesterday (waking up today)
+    # Players who answered correctly or rested yesterday keep their streak through a
+    # single miss today (the live game's 1-day grace period).
+    prev_streak_keepers: set = set()
+    solve_counts: dict = defaultdict(int)
     for day in range(days):
         # New Day Setup
         base_time = datetime.datetime.combine(
             current_date, datetime.time(12, 0)
         )  # Noon
-        hint_time = base_time + datetime.timedelta(hours=4)
+        hint_time = base_time + datetime.timedelta(hours=HINT_DELAY_HOURS)
 
         # Draw today's difficulty (visible to all players when they decide their action)
         difficulty = random.choices(
@@ -494,15 +511,30 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         clue_value = DIFFICULTY_VALUES[difficulty]
 
         day_events = []
-        # Pass yesterday's resting players so strategies can target wakers.
         game_state = GameState(
-            players, base_time, difficulty=difficulty, resting_today=prev_resting_pids
+            players,
+            base_time,
+            difficulty=difficulty,
+            clue_value=clue_value,
+            days_left=days - day,
+            solve_counts=solve_counts,
+            days_observed=day,
         )
 
-        # Players Decide Actions
-        for pid, strat in player_strategies.items():
-            actions = strat.decide_action(pid, game_state)
-            day_events.extend(actions)
+        # Phase 1: guesses and rests, in random order.
+        decision_order = list(player_strategies.items())
+        random.shuffle(decision_order)
+        for pid, strat in decision_order:
+            day_events.extend(strat.decide_action(pid, game_state))
+        for event in day_events:
+            if isinstance(event, PowerUpEvent) and event.powerup_type == "rest":
+                game_state.rest_times[event.user_id] = event.timestamp
+
+        # Phase 2: attacks, first come, first served, against players not yet resting
+        # at the attack's time. A target may still rest afterwards and whiff the attack.
+        random.shuffle(decision_order)
+        for pid, strat in decision_order:
+            day_events.extend(strat.decide_attack(pid, game_state))
 
         # Determine Correct Answer
         question_answers = ["answer"]
@@ -518,9 +550,18 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             events=day_events,
             initial_player_states=players,
             config=config,
+            prev_streak_keepers=prev_streak_keepers,
         )
 
         daily_results = simulator.run(apply_end_of_day=True)
+        for pid, state in simulator.daily_state.items():
+            if state.is_correct:
+                solve_counts[pid] += 1
+        prev_streak_keepers = {
+            pid
+            for pid, state in simulator.daily_state.items()
+            if state.is_correct or state.is_resting
+        }
 
         # Determine which players used each powerup type today
         resting_pids = {
@@ -559,9 +600,6 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
                 players[pid].pending_rest_multiplier += REDUCER.rest_increment(
                     rest_fractions[pid]
                 )
-
-        # Carry resting set forward so tomorrow's strategies can target wakers.
-        prev_resting_pids = resting_pids
 
         # Record per-day stats for difficulty analysis (sampled every 3rd day)
         if day % sample_every == 0:
