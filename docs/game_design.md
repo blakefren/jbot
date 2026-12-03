@@ -105,7 +105,7 @@ This multi-role tension is intentional: growing a streak is good, but large stre
 
 ## Power-Ups
 
-Each player has **one attack power-up per day** (jinx or steal). **Rest is independent** and does not count toward this limit — a player can rest and use an attack power-up on the same day. Attack power-ups are not rechargeable mid-day; using jinx locks the player out of steal (and vice versa) for the rest of that day.
+Each player has **one combat power-up per day** (jinx or insure; steal is hidden pending removal). **Rest is independent** and does not count toward this limit — a player can rest and use a combat power-up on the same day. Combat power-ups are not rechargeable mid-day; using one locks the player out of the others for the rest of that day.
 
 See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specification.
 
@@ -117,11 +117,20 @@ Rest also acts as a **shield**: any pending incoming jinx or steal against you i
 
 Design intent: Rest gives players control over their streak and provides a strategic option to bank multipliers for high-value questions.
 
-### 🤐 Jinx
+### 🥶 Jinx
 
-Silence yourself until the hint reveal. Parasitically siphon a fraction of the target's total score when they answer correctly.
+Pay streak days to siphon a fraction of the target's earned points when they answer correctly.
 
-Jinxing costs the attacker their before-hint and fastest-answer eligibility for the day (either by being silenced if they haven't answered yet, or by having those bonuses stripped if they have). In exchange, the attacker siphons 25% of the target's total score when the target answers correctly — regardless of whether the attacker has answered yet. Each wrong guess the target makes also deducts a small penalty from the attacker's score, so targeting an unreliable guesser carries real risk.
+The attacker pays `JBOT_JINX_STREAK_COST` (default 2) streak days up front and is not silenced or otherwise restricted. They siphon `JBOT_JINX_SHARE_RATIO` (default 25%) of the target's earned points (excluding the rest-multiplier bonus) — regardless of whether the attacker has answered yet. If the target does not solve the question (miss or rest), `JBOT_JINX_WHIFF_REFUND` (default 1) streak day is refunded at end of day.
+
+### 🛡️ Insure
+
+Pay `JBOT_INSURE_STREAK_COST` (default 1) streak day for protection that settles on the day's outcome:
+
+- **If jinxed** (insure must come first), the jinx share is reduced by `JBOT_INSURE_JINX_MITIGATION` (default 50%, i.e. 25% → 12.5%).
+- **If never jinxed** and the player solves the question, they receive a flat `JBOT_INSURE_UNATTACKED_BONUS` (default 15) points at end of day. No bonus on a miss or rest.
+
+Buying insurance after being jinxed is rejected ("insurance fraud"), which raises the stakes for both attackers and defenders. Insure replies are private, so attackers can't see who is covered. It can also be preloaded overnight.
 
 ### 💰 Steal
 

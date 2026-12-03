@@ -16,6 +16,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
             "JBOT_EMOJI_STOLEN_FROM": "💸",
             "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
+            "JBOT_EMOJI_INSURED": "🛡️",
             "JBOT_EMOJI_STREAK": "🔥",
             "JBOT_EMOJI_FASTEST": "🥇",
             "JBOT_EMOJI_FIRST_TRY": "🎯",
@@ -123,6 +124,15 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
         self.assertIn("😴", self._player_line(leaderboard, "Player1"))
+
+    def test_leaderboard_insure_badge(self):
+        self._powerup("insure", "p1")
+        self._powerup("insure_preload", "p2")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        self.assertIn("🛡️", self._player_line(leaderboard, "Player1"))
+        self.assertIn("🛡️", self._player_line(leaderboard, "Player2"))
 
     def test_leaderboard_no_badges_if_not_show_daily_bonuses(self):
         self._powerup("rest", "p1")

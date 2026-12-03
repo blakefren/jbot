@@ -19,6 +19,7 @@ class DailyPlayerState:
 
     # Power-up: Defense / Rest
     is_resting: bool = False
+    is_insured: bool = False  # Insure used today; halves incoming jinx, else +bonus
 
     # Power-up: Attack (Incoming)
     jinxed_by: str | None = None  # User ID
@@ -37,7 +38,11 @@ class DailyPlayerState:
     @property
     def attack_powerup_used_today(self) -> bool:
         """
-        Determines if an attack powerup (jinx/steal) was used today.
+        Determines if the daily combat power-up (jinx, steal or insure) was used.
         Rest is tracked separately and does not count here.
         """
-        return self.stealing_from is not None or self.jinx_target is not None
+        return (
+            self.is_insured
+            or self.stealing_from is not None
+            or self.jinx_target is not None
+        )

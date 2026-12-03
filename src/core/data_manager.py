@@ -528,7 +528,8 @@ class DataManager:
         # 3. Re-NULL preload rows so they get re-hydrated with the new question.
         self._db.execute_update(
             "UPDATE powerup_usage SET question_id = NULL, event_sequence = NULL "
-            "WHERE question_id = ? AND powerup_type IN ('jinx_preload', 'steal_preload')",
+            "WHERE question_id = ? AND powerup_type IN "
+            "('jinx_preload', 'steal_preload', 'insure_preload')",
             (daily_question_id,),
         )
 
@@ -987,7 +988,8 @@ class DataManager:
         """
         pending = self._db.execute_query(
             "SELECT * FROM powerup_usage"
-            " WHERE question_id IS NULL AND powerup_type IN ('jinx_preload', 'steal_preload')"
+            " WHERE question_id IS NULL AND powerup_type IN"
+            " ('jinx_preload', 'steal_preload', 'insure_preload')"
             " ORDER BY id"
         )
         for row in pending:

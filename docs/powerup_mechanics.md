@@ -2,7 +2,7 @@
 
 ## Overview
 
-The power-up system allows players to influence scoring through three abilities: **Rest**, **Jinx**, and **Steal**. Each has multiple interaction paths depending on when the attacker and target have answered relative to the power-up being used, and they interact with each other when combined on the same day.
+The power-up system allows players to influence scoring through four abilities: **Rest**, **Jinx**, **Insure** and (hidden pending removal) **Steal**. Each has multiple interaction paths depending on when the attacker and target have answered relative to the power-up being used, and they interact with each other when combined on the same day.
 
 This document defines the **expected** behavior for every interaction path. Use it as the source of truth when auditing or modifying the implementation.
 
@@ -74,6 +74,8 @@ attacker_user_id TEXT
 | `jinx` | Daytime jinx where the attacker has not yet answered (early-forward and early-retroactive) |
 | `jinx_late` | Jinx when the attacker has already answered today |
 | `jinx_preload` | Overnight jinx before question goes live |
+| `insure` | Daytime insure (including after the player has answered) |
+| `insure_preload` | Overnight insure before question goes live |
 | `steal` | Daytime steal (all timing variants) |
 | `steal_preload` | Overnight steal before question goes live |
 
@@ -83,7 +85,7 @@ attacker_user_id TEXT
 
 These apply to all three power-ups unless a path explicitly overrides them.
 
-1. **Attack power-ups are mutually exclusive**: A player can use only one attack power-up (jinx or steal) per day. Rest is independent and can be used alongside an attack power-up.
+1. **Combat power-ups are mutually exclusive**: A player can use only one combat power-up (jinx or insure; steal is hidden) per day. Rest is independent and can be used alongside a combat power-up. Insurance can't be bought once the player has been jinxed that day ("insurance fraud"); a jinx may still land on an already-insured player, which halves its share (`JBOT_INSURE_JINX_MITIGATION`). An unattacked, insured solver earns `JBOT_INSURE_UNATTACKED_BONUS` at end of day.
 2. **No self-targeting**: Jinx and steal require a different player as the target.
 3. **One attack type per target**: A player cannot be jinxed twice in one day; cannot be stolen from twice in one day.
 4. **Target must be a registered player**.
@@ -179,7 +181,7 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 5. Any **incoming jinx** is cancelled, with a public announcement. The jinxer's costs remain paid — if early, they stay silenced until the hint; if late, any bonuses already stripped as the jinx cost are not refunded.
 6. Any **incoming steal** is cancelled, with a public announcement. The thief's streak cost is **not refunded** — it was paid when the steal was initiated (or at morning hydration) and is forfeit.
 7. A private message reveals today's answer to the resting player.
-8. **Rest is independent from attack power-ups**: A player can rest AND use jinx or steal on the same day.
+8. **Rest is independent from combat power-ups**: A player can rest AND use jinx or insure on the same day.
 
 ### Expected Behavior
 

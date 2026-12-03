@@ -1,6 +1,6 @@
 """
 POWERUP mode logic for jbot trivia game.
-Implements power-up actions: jinx, steal, and rest.
+Implements power-up actions: jinx, insure, and rest (steal is deprecated).
 """
 
 import logging
@@ -57,6 +57,13 @@ class PowerUpError(Exception):
         super().__init__(self.message)
 
 
+COMBAT_USED_MESSAGE = "You have already used a combat power-up (jinx or insure) today."
+INSURANCE_FRAUD_MESSAGE = (
+    "🚨 Insurance fraud! You can't buy insurance after you've already been "
+    "jinxed. Nice try."
+)
+
+
 class PowerUpManager(BaseManager):
     """
     Manages power-up actions for jbot trivia game, including jinx, steal, and rest.
@@ -82,6 +89,7 @@ class PowerUpManager(BaseManager):
         self.reducer = DailyGameReducer(_config)
         # Config-driven constants
         self.emoji_jinxed = _config.get("JBOT_EMOJI_JINXED", "🥶")
+        self.emoji_insured = _config.get("JBOT_EMOJI_INSURED", "🛡️")
         self.emoji_silenced = _config.get("JBOT_EMOJI_SILENCED", "🤐")
         self.emoji_stolen_from = _config.get("JBOT_EMOJI_STOLEN_FROM", "💸")
         self.emoji_stealing = _config.get("JBOT_EMOJI_STEALING", "💰")
@@ -168,12 +176,12 @@ class PowerUpManager(BaseManager):
 
     def can_use_attack_powerup(self, player_id: str) -> tuple[bool, str]:
         """
-        Check if a player can use an attack power-up (jinx or steal).
+        Check if a player can use their daily combat power-up (jinx or insure).
         Returns (bool, reason).
         """
         state = self._get_daily_state(player_id)
         if state.attack_powerup_used_today:
-            return False, "You have already used an attack power-up today."
+            return False, COMBAT_USED_MESSAGE
         return True, ""
 
     def can_rest(self, player_id: str) -> tuple[bool, str]:
@@ -328,6 +336,16 @@ class PowerUpManager(BaseManager):
             current_player_state.__dict__.clear()
             current_player_state.__dict__.update(next_player_state.__dict__)
 
+    def _jinx_share_pct(self, target_id: str) -> str:
+        """Jinx share against this target as a percentage (insurance halves it)."""
+        target_state = self._get_daily_state(target_id)
+        ratio = (
+            self.reducer.insured_jinx_share_ratio
+            if target_state.is_insured
+            else self.jinx_share_ratio
+        )
+        return f"{ratio * 100:g}"
+
     def _format_jinx_resolution_message(self, player_id: str, transition) -> str:
         """Format the public result of a shared jinx resolution."""
         attacker_id = transition.jinx_attacker_id
@@ -336,7 +354,7 @@ class PowerUpManager(BaseManager):
         return (
             f"{self.emoji_jinxed} <@{attacker_id}>'s Jinx pays off! "
             f"Siphoned {transition.jinx_transfer} pts "
-            f"({int(self.jinx_share_ratio * 100)}%) from <@{player_id}>."
+            f"({self._jinx_share_pct(player_id)}%) from <@{player_id}>."
         )
 
     def _format_steal_resolution_message(self, player_id: str, transition) -> str:
@@ -363,6 +381,8 @@ class PowerUpManager(BaseManager):
             raise PowerUpError(
                 f"You can't retaliate against <@{target_id}> today after being attacked!"
             )
+        if transition.rejection_reason == "insurance_fraud":
+            raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
 
     @serialize_game_action
     @_transactional_powerup_action
@@ -406,6 +426,32 @@ class PowerUpManager(BaseManager):
                     "[Hydration] Overnight jinx applied: %s \u2192 %s (-%d streak)",
                     attacker_id,
                     target_id,
+                    transition.streak_deducted,
+                )
+            elif ptype == "insure_preload":
+                player = self.player_manager.get_player(attacker_id)
+                initial_streak = player.answer_streak if player else 0
+                transition = self._reduce_powerup(
+                    PowerUpEvent(
+                        timestamp=None, user_id=attacker_id, powerup_type=ptype
+                    ),
+                    initial_streak=initial_streak,
+                )
+                if transition.rejection_reason:
+                    # Don't fail the whole day's hydration over one bad insurance claim.
+                    logging.warning(
+                        "[Hydration] Skipping overnight insure for %s: %s",
+                        attacker_id,
+                        transition.rejection_reason,
+                    )
+                    continue
+                if transition.streak_deducted > 0:
+                    self.player_manager.set_streak(
+                        attacker_id, initial_streak - transition.streak_deducted
+                    )
+                logging.info(
+                    "[Hydration] Overnight insure applied: %s (-%d streak)",
+                    attacker_id,
                     transition.streak_deducted,
                 )
             elif ptype == "steal_preload":
@@ -503,7 +549,7 @@ class PowerUpManager(BaseManager):
         attacker_state = self._get_daily_state(attacker_id)
         is_late_day = self._has_answered_today(attacker_id)
         if attacker_state.attack_powerup_used_today:
-            raise PowerUpError("You have already used an attack power-up today.")
+            raise PowerUpError(COMBAT_USED_MESSAGE)
 
         target_state = self._get_daily_state(target_id)
 
@@ -517,7 +563,6 @@ class PowerUpManager(BaseManager):
 
         require_streak()
 
-        share_pct = int(self.jinx_share_ratio * 100)
         # The reducer expects the pre-answer streak; drop the +1 earned for answering.
         engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
 
@@ -545,6 +590,7 @@ class PowerUpManager(BaseManager):
             self.player_manager.update_score(attacker_id, transferred)
 
         cost_str = f"Paid {deducted} streak days."
+        share_pct = self._jinx_share_pct(target_id)
         if self._get_daily_state(target_id).is_correct:
             if transferred > 0:
                 return (
@@ -561,6 +607,91 @@ class PowerUpManager(BaseManager):
             f"You'll siphon {share_pct}% of their points if they answer. "
             f"{cost_str} Get {self.reducer.jinx_whiff_refund} back if they "
             f"don't solve it."
+        )
+
+    @serialize_game_action
+    @_transactional_powerup_action
+    def insure(self, player_id: str, question_id: int = None) -> str:
+        """
+        Buy insurance: pay streak days now for protection settled at end of day.
+
+        If jinxed, the jinx's share is reduced (applied when the jinx resolves).
+        If never jinxed and the player solves today's question, they earn a flat
+        bonus at end of day. Insurance can't be bought once the player has been
+        jinxed ("insurance fraud"). An overnight pre-load (question_id is None)
+        is queued and its cost is paid at hydration.
+        """
+        player = self.player_manager.get_player(player_id)
+        if not player:
+            raise PowerUpError("Invalid player.")
+
+        cost = self.reducer.insure_streak_cost
+        current_streak = player.answer_streak
+        mitigation_pct = f"{self.reducer.insure_jinx_mitigation * 100:g}"
+        bonus = self.reducer.insure_unattacked_bonus
+        summary = (
+            f"If you're jinxed, the theft is reduced by {mitigation_pct}%. "
+            f"If not and you solve today's question, +{bonus} pts at end of day."
+        )
+
+        def require_streak() -> None:
+            if current_streak < cost:
+                raise PowerUpError(
+                    f"Insure costs {cost} streak day(s), but your streak is "
+                    f"{current_streak}."
+                )
+
+        if question_id is None:
+            # --- Overnight pre-load path ---
+            if self.data_manager.get_pending_powerup(player_id):
+                raise PowerUpError("You already have a powerup queued for tomorrow.")
+            if self.data_manager.get_pending_powerup_for_target(
+                player_id, "jinx_preload"
+            ):
+                raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
+            require_streak()
+
+            transition = self._reduce_powerup(
+                PowerUpEvent(
+                    timestamp=None, user_id=player_id, powerup_type="insure_preload"
+                ),
+                initial_streak=current_streak,
+            )
+            self._raise_for_rejected_powerup(transition, player_id)
+            self.data_manager.log_powerup_usage(player_id, "insure_preload", None, None)
+            return (
+                f"{self.emoji_insured} Insurance queued for tomorrow! "
+                f"You'll pay {cost} streak day(s) when the question drops. "
+                f"{summary}"
+            )
+
+        # --- Daytime path ---
+        state = self._get_daily_state(player_id)
+        if state.attack_powerup_used_today:
+            raise PowerUpError(COMBAT_USED_MESSAGE)
+        if state.attacked_by:
+            raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
+        require_streak()
+
+        is_late_day = self._has_answered_today(player_id)
+        # The reducer expects the pre-answer streak; drop the +1 earned for answering.
+        engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
+
+        transition = self._reduce_powerup(
+            PowerUpEvent(timestamp=None, user_id=player_id, powerup_type="insure"),
+            initial_streak=engine_streak,
+        )
+        self._raise_for_rejected_powerup(transition, player_id)
+        self.data_manager.log_powerup_usage(player_id, "insure", None, question_id)
+
+        deducted = transition.streak_deducted
+        self.player_manager.set_streak(player_id, max(0, current_streak - deducted))
+        if transition.insure_bonus_delta != 0:
+            self.player_manager.update_score(player_id, transition.insure_bonus_delta)
+
+        return (
+            f"{self.emoji_insured} You're insured! Paid {deducted} streak day(s). "
+            f"{summary}"
         )
 
     @serialize_game_action
@@ -637,7 +768,7 @@ class PowerUpManager(BaseManager):
         thief_state = self._get_daily_state(thief_id)
         is_late_day = self._has_answered_today(thief_id)
         if thief_state.attack_powerup_used_today:
-            raise PowerUpError("You have already used an attack power-up today.")
+            raise PowerUpError(COMBAT_USED_MESSAGE)
 
         target_state = self._get_daily_state(target_id)
 

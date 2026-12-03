@@ -22,6 +22,9 @@ def make_config(
     jinx_share_ratio=0.25,
     jinx_streak_cost=2,
     jinx_whiff_refund=1,
+    insure_streak_cost=1,
+    insure_jinx_mitigation=0.5,
+    insure_unattacked_bonus=15,
     rest_multiplier=0.2,
     rest_multiplier_bottom=None,
     seasons_enabled=False,
@@ -36,6 +39,9 @@ def make_config(
         "JBOT_JINX_SHARE_RATIO": str(jinx_share_ratio),
         "JBOT_JINX_STREAK_COST": str(jinx_streak_cost),
         "JBOT_JINX_WHIFF_REFUND": str(jinx_whiff_refund),
+        "JBOT_INSURE_STREAK_COST": str(insure_streak_cost),
+        "JBOT_INSURE_JINX_MITIGATION": str(insure_jinx_mitigation),
+        "JBOT_INSURE_UNATTACKED_BONUS": str(insure_unattacked_bonus),
         "JBOT_BONUS_STREAK_PER_DAY": "5",
         "JBOT_BONUS_STREAK_CAP": "25",
         "JBOT_BONUS_BEFORE_HINT": "10",
@@ -57,6 +63,7 @@ def make_config(
         "JBOT_EMOJI_STOLEN_FROM": "💸",
         "JBOT_EMOJI_STEALING": "💰",
         "JBOT_EMOJI_REST": "😴",
+        "JBOT_EMOJI_INSURED": "🛡️",
         "JBOT_EMOJI_REST_WAKEUP": "⏰",
     }
 

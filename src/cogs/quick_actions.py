@@ -226,6 +226,45 @@ class StealSelectView(discord.ui.View):
             )
 
 
+class InsureConfirmationView(discord.ui.View):
+    """Sub-view with confirmation button for the insure power-up."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=None)
+        self.bot = bot
+
+    @discord.ui.button(
+        label="Confirm",
+        style=discord.ButtonStyle.primary,
+        custom_id="insure_confirm",
+    )
+    async def confirm_insure(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Confirm and execute insure."""
+        await interaction.response.defer(ephemeral=True)
+
+        try:
+            manager = self.bot.game.managers.get("powerup")
+            if not manager:
+                await interaction.followup.send(
+                    "Power-ups are not available.", ephemeral=True
+                )
+                return
+
+            result = manager.insure(
+                str(interaction.user.id), self.bot.game.daily_question_id
+            )
+            await _send_power_result(interaction, result)
+        except PowerUpError as e:
+            await interaction.followup.send(str(e), ephemeral=True)
+        except Exception as e:
+            logging.error(f"Error processing insure: {e}")
+            await interaction.followup.send(
+                "An error occurred. Please try again later.", ephemeral=True
+            )
+
+
 class RestConfirmationView(discord.ui.View):
     """Sub-view with confirmation button for rest command."""
 
@@ -621,7 +660,7 @@ class AdminMenuView(discord.ui.View):
 
 
 class GameActionView(discord.ui.View):
-    """Main view with buttons for Answer, Jinx, Steal, Rest, and Admin.
+    """Main view with buttons for Answer, Jinx, Insure, Rest, and Admin.
 
     This is the only view that needs to be registered with the bot.
     Sub-views are shown via the button callbacks.
@@ -634,7 +673,7 @@ class GameActionView(discord.ui.View):
         # Load emoji from config and update button labels
         config = ConfigReader()
         emoji_jinx = config.get("JBOT_EMOJI_JINXED", "🧙")
-        emoji_steal = config.get("JBOT_EMOJI_STEALING", "💰")
+        emoji_insure = config.get("JBOT_EMOJI_INSURED", "🛡️")
         emoji_rest = config.get("JBOT_EMOJI_REST", "😴")
 
         # Update button labels with emoji
@@ -642,8 +681,8 @@ class GameActionView(discord.ui.View):
             if isinstance(item, discord.ui.Button):
                 if item.custom_id == "trivia:jinx":
                     item.label = f"{emoji_jinx} Jinx"
-                elif item.custom_id == "trivia:steal":
-                    item.label = f"{emoji_steal} Steal"
+                elif item.custom_id == "trivia:insure":
+                    item.label = f"{emoji_insure} Insure"
                 elif item.custom_id == "trivia:rest":
                     item.label = f"{emoji_rest} Rest"
 
@@ -723,41 +762,34 @@ class GameActionView(discord.ui.View):
             )
 
     @discord.ui.button(
-        label="Steal",
+        label="Insure",
         style=discord.ButtonStyle.secondary,
-        custom_id="trivia:steal",
-        disabled=True,
+        custom_id="trivia:insure",
     )
-    async def steal_button(
+    async def insure_button(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ):
-        """Button callback that shows the steal target selection."""
-        thief_id = str(interaction.user.id)
+        """Button callback that shows the insure confirmation."""
+        player_id = str(interaction.user.id)
 
-        # Early check: can the player use an attack power-up today?
+        # Early check: can the player use a combat power-up today?
         manager = self.bot.game.managers.get("powerup")
         if manager:
-            can_use, reason = manager.can_use_attack_powerup(thief_id)
+            can_use, reason = manager.can_use_attack_powerup(player_id)
             if not can_use:
                 await interaction.response.send_message(reason, ephemeral=True)
                 return
 
-        steal_description = (
-            "**STEAL** — Pay streak days upfront to receive all non-streak bonuses "
-            "(try, before-hint, fastest-answer) earned by the target when they answer.\n\n"
-            "Can be used for preloading if no question is active.\n\n"
-            "Select a player to steal from:"
+        insure_description = (
+            "**INSURE** — Pay 1 streak day. If you're jinxed, the theft is cut in "
+            "half. If not, and you solve today's question, get +15 pts at end of day.\n\n"
+            "Can't be bought after you've been jinxed. Can be used for preloading "
+            "if no question is active.\n\n"
+            "⚠️ Confirm to buy insurance?"
         )
-        view = StealSelectView(self.bot, thief_id)
-        if view.select.disabled:
-            await interaction.response.send_message(
-                "No eligible targets to steal from. All available players are either already targeted, resting, or you've been attacked by them.",
-                ephemeral=True,
-            )
-        else:
-            await interaction.response.send_message(
-                steal_description, view=view, ephemeral=True
-            )
+        await interaction.response.send_message(
+            insure_description, view=InsureConfirmationView(self.bot), ephemeral=True
+        )
 
     @discord.ui.button(
         label="Rest",
@@ -787,7 +819,7 @@ class GameActionView(discord.ui.View):
 
         rest_description = (
             "**REST** — Skip today's question, keep your streak, and stack a bonus for your next answer. "
-            "Incoming jinx/steal will be blocked.\n\n"
+            "Incoming jinx will be blocked.\n\n"
             "⚠️ Confirm to rest today?"
         )
         view = RestConfirmationView(self.bot)

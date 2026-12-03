@@ -9,6 +9,7 @@ from src.cogs.quick_actions import (
     AdminMenuView,
     AnswerModal,
     GameActionView,
+    InsureConfirmationView,
     JinxSelectView,
     RefundModal,
     RefundSelectView,
@@ -16,6 +17,7 @@ from src.cogs.quick_actions import (
     SkipConfirmationView,
     StealSelectView,
 )
+from src.core.powerup import COMBAT_USED_MESSAGE, INSURANCE_FRAUD_MESSAGE
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -257,15 +259,26 @@ class TestGameActionView(QuickActionTestCase):
     async def test_attack_buttons_block_after_attack_used(self):
         self.data_manager.update_lifetime_stats("123", answer_streak=3)
         self.powerups.jinx("123", "456", self.game.daily_question_id)
-        for custom_id in ("trivia:jinx",):
+        for custom_id in ("trivia:jinx", "trivia:insure"):
             with self.subTest(custom_id=custom_id):
                 interaction = make_interaction(123)
 
                 await self._button(custom_id).callback(interaction)
 
                 interaction.response.send_message.assert_called_once_with(
-                    "You have already used an attack power-up today.", ephemeral=True
+                    COMBAT_USED_MESSAGE, ephemeral=True
                 )
+
+    async def test_insure_button_shows_confirmation(self):
+        interaction = make_interaction(123)
+
+        await self._button("trivia:insure").callback(interaction)
+
+        interaction.response.send_message.assert_called_once()
+        self.assertIsInstance(
+            interaction.response.send_message.call_args.kwargs["view"],
+            InsureConfirmationView,
+        )
 
     async def test_rest_button_shows_confirmation(self):
         """Test rest button shows confirmation view."""
@@ -327,7 +340,7 @@ class TestGameActionView(QuickActionTestCase):
         expected_ids = {
             "trivia:answer",
             "trivia:jinx",
-            "trivia:steal",
+            "trivia:insure",
             "trivia:rest",
             "trivia:admin",
         }
@@ -433,9 +446,40 @@ class TestQuickActionPowerupCallbacks(QuickActionTestCase):
         await self._jinx_select("target").callback(interaction)
 
         interaction.followup.send.assert_awaited_once_with(
-            "You have already used an attack power-up today.", ephemeral=True
+            COMBAT_USED_MESSAGE, ephemeral=True
         )
         self.assertEqual(self._usages(), [("attacker", "jinx", "target")])
+
+    async def test_insure_confirmation_persists_private_result(self):
+        self.data_manager.update_lifetime_stats("attacker", answer_streak=3)
+        button = find_child(InsureConfirmationView(self.bot), "insure_confirm")
+        interaction = make_interaction("attacker")
+
+        await button.callback(interaction)
+
+        self.assertTrue(self.powerups.daily_state["attacker"].is_insured)
+        self.assertEqual(self.player_manager.get_player("attacker").answer_streak, 2)
+        self.assertEqual(self._usages(), [("attacker", "insure", None)])
+        interaction.channel.send.assert_not_awaited()
+
+    async def test_insure_confirmation_reports_fraud_and_missing_manager(self):
+        self.powerups.jinx("attacker", "target", self.game.daily_question_id)
+        button = find_child(InsureConfirmationView(self.bot), "insure_confirm")
+        interaction = make_interaction("target")
+
+        await button.callback(interaction)
+
+        interaction.followup.send.assert_awaited_once_with(
+            INSURANCE_FRAUD_MESSAGE, ephemeral=True
+        )
+        self.assertFalse(self.powerups.daily_state["target"].is_insured)
+
+        interaction = make_interaction("target")
+        with patch.dict(self.game.managers, {}, clear=True):
+            await button.callback(interaction)
+        interaction.followup.send.assert_awaited_once_with(
+            "Power-ups are not available.", ephemeral=True
+        )
 
     async def test_rest_confirmation_handles_no_question(self):
         self._use_stack(build_game_stack(self, start_day=False))

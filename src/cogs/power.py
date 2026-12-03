@@ -39,6 +39,25 @@ class Power(commands.Cog):
                 )
 
     @power.command(
+        name="insure",
+        description="Pay 1 streak day: halve a jinx on you, or +15 pts if untouched.",
+    )
+    async def insure(self, ctx: commands.Context):
+        manager = self._get_manager()
+        if manager:
+            try:
+                result = manager.insure(
+                    str(ctx.author.id), self.bot.game.daily_question_id
+                )
+                await self.bot.send_message(
+                    result, interaction=ctx.interaction, ephemeral=True
+                )
+            except PowerUpError as e:
+                await self.bot.send_message(
+                    str(e), interaction=ctx.interaction, ephemeral=True
+                )
+
+    @power.command(
         name="rest",
         description="Skip today, keep your streak, earn a point bonus tomorrow.",
     )

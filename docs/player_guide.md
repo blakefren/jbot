@@ -60,7 +60,7 @@ Answering correctly every day builds a streak. **Miss a day and your streak rese
 
 ## ⚡ Power-ups
 
-You get **one attack power-up per day** (currently just jinx; steal is temporarily unavailable). **Rest is independent** and can be used alongside an attack power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question.
+You get **one combat power-up per day** — **jinx** (offense) or **insure** (defense). **Rest is independent** and can be used alongside a combat power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question.
 
 ---
 
@@ -75,7 +75,7 @@ You get **one attack power-up per day** (currently just jinx; steal is temporari
 
 The bonus applies to your **entire score** (base + all bonuses) on the next day you answer correctly, then resets. The extra points from the rest bonus are **immune to jinx** — a jinx never takes a share of them.
 
-**Rest is independent:** You can rest AND use an attack power-up on the same day.
+**Rest is independent:** You can rest AND use a combat power-up on the same day.
 
 > Resting makes you untargetable — any jinx queued for you will whiff.
 
@@ -97,6 +97,18 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 
 ---
 
+### 🛡️ `/power insure`
+
+**Cost:** **1 streak day**, paid immediately. You need a streak of at least 1. Replies are private, so attackers can't tell who is insured.
+
+**If you get jinxed:** the jinx only takes **12.5%** of your points instead of 25%.
+
+**If nobody jinxes you:** answer today's question correctly and you get a flat **+15 pts** at the end of the day. No bonus if you miss or rest.
+
+**No insurance fraud:** you can't buy insurance *after* you've been jinxed — insure before the jinx lands or not at all. Insurance can also be queued overnight; it pays its streak cost when the next question starts.
+
+---
+
 ## 📋 Commands
 
 ```
@@ -105,6 +117,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 /game profile          Your personal stats and accuracy
 /power rest            Skip today, freeze streak, earn a rank-scaled multiplier tomorrow
 /power jinx @...       Pay 2 streak days; siphon 25% of their score
+/power insure          Pay 1 streak day; halve a jinx on you, or +15 pts if untouched
 ```
 
 ---

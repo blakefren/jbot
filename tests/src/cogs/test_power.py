@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from src.cogs.power import Power
 from src.core.events import PowerUpOutcome
+from src.core.powerup import COMBAT_USED_MESSAGE, INSURANCE_FRAUD_MESSAGE
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -106,7 +107,29 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self._usages(), [("123", "jinx", "456")])
         self.bot.send_message.assert_awaited_once_with(
-            "You have already used an attack power-up today.",
+            COMBAT_USED_MESSAGE,
+            interaction=self.ctx.interaction,
+            ephemeral=True,
+        )
+
+    async def test_insure_is_ephemeral(self):
+        await self.cog.insure.callback(self.cog, self.ctx)
+
+        self.assertEqual(self._usages(), [("123", "insure", None)])
+        self.assertTrue(self.powerups.daily_state["123"].is_insured)
+        args, kwargs = self._sent()
+        self.assertIn("insured", args[0])
+        self.assertIs(kwargs["ephemeral"], True)
+
+    async def test_insure_after_being_jinxed_is_insurance_fraud(self):
+        self.player_manager.set_streak("456", 8)
+        self.powerups.jinx("456", "123", self.game.daily_question_id)
+
+        await self.cog.insure.callback(self.cog, self.ctx)
+
+        self.assertEqual(self._usages(), [("456", "jinx", "123")])
+        self.bot.send_message.assert_awaited_once_with(
+            INSURANCE_FRAUD_MESSAGE,
             interaction=self.ctx.interaction,
             ephemeral=True,
         )

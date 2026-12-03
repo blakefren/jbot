@@ -9,6 +9,7 @@ Tests are organised by feature area so each class has a single, clear concern:
 
     TestRestBehavior              - REST: freeze streak, multiplier, cancel attacks
     TestJinxBehavior              - JINX mechanics: streak cost, share, no silence
+    TestInsureBehavior            - INSURE: streak cost, jinx mitigation, fraud guard
     TestStealBehavior             - STEAL forward (early-attacker) mechanics
     TestGuards                    - Blocking rules: one per day, invalid players,
                                     duplicate targets, overnight vs. active question
@@ -19,9 +20,10 @@ Tests are organised by feature area so each class has a single, clear concern:
 """
 
 import unittest
+from unittest.mock import patch
 
 from src.core.events import GuessContext
-from src.core.powerup import PowerUpError, PowerUpManager
+from src.core.powerup import INSURANCE_FRAUD_MESSAGE, PowerUpError, PowerUpManager
 from src.core.state import DailyPlayerState
 from tests.src.core._powerup_helpers import make_config as _make_config
 from tests.src.core._powerup_helpers import make_stack
@@ -455,6 +457,148 @@ class TestJinxBehavior(_PowerUpManagerTests):
 
 
 # ---------------------------------------------------------------------------
+# INSURE
+# ---------------------------------------------------------------------------
+
+
+class TestInsureBehavior(_PowerUpManagerTests):
+    """INSURE: pay a streak day to halve an incoming jinx or earn a flat bonus."""
+
+    def test_insure_pays_streak_cost_and_marks_state(self):
+        msg = self.manager.insure("1", self.qid)
+        self.assertIn("insured", msg)
+        self.assertTrue(self.manager._get_daily_state("1").is_insured)
+        self.assertEqual(self.players["1"].answer_streak, 2)
+        self.assertEqual(self.players["1"].score, 100)
+        self.assertEqual(self.stack.usages(), [("1", "insure", None, self.qid)])
+
+    def test_insure_requires_streak(self):
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("3", self.qid)
+        self.assertIn("streak", str(cm.exception))
+        self.assertEqual(self.stack.usages(), [])
+
+    def test_insure_blocked_after_jinx_and_vice_versa(self):
+        self.manager.insure("1", self.qid)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.jinx("1", "2", self.qid)
+        self.assertIn("already used a combat power-up", str(cm.exception))
+
+        self.manager.jinx("2", "3", self.qid)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", self.qid)
+        self.assertIn("already used a combat power-up", str(cm.exception))
+        self.assertEqual(len(self.stack.usages()), 2)
+
+    def test_insure_twice_blocked(self):
+        self.manager.insure("1", self.qid)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("1", self.qid)
+        self.assertIn("already used a combat power-up", str(cm.exception))
+        self.assertEqual(self.players["1"].answer_streak, 2)
+
+    def test_insure_does_not_block_rest(self):
+        self.manager.insure("1", self.qid)
+        self.assertTrue(self.manager.can_rest("1")[0])
+        self.manager.rest("1", self.qid, "Ans")
+        self.assertTrue(self.manager._get_daily_state("1").is_resting)
+
+    def test_insurance_fraud_after_being_jinxed(self):
+        self.manager.jinx("1", "2", self.qid)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", self.qid)
+        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+        self.assertIn("fraud", str(cm.exception).lower())
+        self.assertFalse(self.manager._get_daily_state("2").is_insured)
+        self.assertEqual(self.players["2"].answer_streak, 5)
+        self.assertEqual(len(self.stack.usages()), 1)
+
+    def test_insurance_fraud_still_applies_after_resting_away_the_jinx(self):
+        self.manager.jinx("1", "2", self.qid)
+        self.manager.rest("2", self.qid, "Ans")
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", self.qid)
+        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+
+    def test_insure_before_jinx_halves_forward_transfer(self):
+        self.manager.insure("2", self.qid)
+        self.manager.jinx("1", "2", self.qid)
+        msgs = self.manager.on_guess(
+            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
+        )
+        # 12.5% of 100, rounded down to whole points
+        self.assertEqual(self.players["1"].score, 112)
+        self.assertEqual(self.players["2"].score, 88)
+        self.assertTrue(any("12.5" in m for m in msgs))
+
+    def test_insure_before_jinx_halves_retroactive_transfer(self):
+        self.manager.insure("2", self.qid)
+        target = self.manager._get_daily_state("2")
+        target.is_correct = True
+        target.score_earned = 100
+
+        message = self.manager.jinx("1", "2", self.qid)
+
+        self.assertIn("12.5", message)
+        self.assertEqual(self.players["1"].score, 112)
+        self.assertEqual(self.players["2"].score, 88)
+
+    def test_late_day_insure_recomputes_streak_bonus(self):
+        self.data_manager.update_lifetime_stats("1", answer_streak=4)
+        self.stack.mark_answered_today("1")
+        self.manager.insure("1", self.qid)
+        self.assertEqual(self.players["1"].answer_streak, 3)
+        self.assertTrue(self.manager._get_daily_state("1").is_insured)
+
+    def test_insure_overnight_is_queued_then_paid_on_hydration(self):
+        msg = self.manager.insure("1", None)
+        self.assertIn("queued", msg)
+        self.assertEqual(self.players["1"].answer_streak, 3)
+        self.assertEqual(self.stack.usages(), [("1", "insure_preload", None, None)])
+
+        self.manager.reset_daily_state()
+        self.manager.hydrate_pending_powerups(self.qid)
+
+        self.assertEqual(self.players["1"].answer_streak, 2)
+        self.assertTrue(self.manager._get_daily_state("1").is_insured)
+
+    def test_overnight_insure_blocked_with_other_pending_powerup(self):
+        self.manager.insure("1", None)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("1", None)
+        self.assertIn("already have a powerup queued", str(cm.exception))
+
+    def test_overnight_insure_fraud_when_jinx_preloaded_against_player(self):
+        self.manager.jinx("1", "2", None)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", None)
+        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+
+    def test_hydrated_overnight_jinx_blocks_daytime_insure(self):
+        self.manager.jinx("1", "2", None)
+        self.manager.reset_daily_state()
+        self.manager.hydrate_pending_powerups(self.qid)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", self.qid)
+        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+
+    def test_insure_rolls_back_when_persistence_fails(self):
+        before = self.manager.snapshot_transaction_state()
+        with patch.object(
+            self.data_manager,
+            "log_powerup_usage",
+            side_effect=RuntimeError("injected failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected failure"):
+                self.manager.insure("1", self.qid)
+
+        self.assertEqual(self.players["1"].answer_streak, 3)
+        self.assertEqual(self.stack.usages(), [])
+        self.assertEqual(self.manager.daily_state, before)
+        self.assertFalse(self.manager._get_daily_state("1").is_insured)
+
+
+# ---------------------------------------------------------------------------
 # STEAL
 # ---------------------------------------------------------------------------
 
@@ -529,7 +673,7 @@ class TestGuards(_PowerUpManagerTests):
         self.manager.jinx("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.jinx("1", "3", self.qid)
-        self.assertIn("already used an attack power-up today", str(cm.exception))
+        self.assertIn("already used a combat power-up", str(cm.exception))
         self.assertEqual(len(self.stack.usages()), 1)
 
     def test_second_steal_by_same_attacker_blocked(self):
@@ -537,7 +681,7 @@ class TestGuards(_PowerUpManagerTests):
         self.manager.steal("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.steal("1", "3", self.qid)
-        self.assertIn("already used an attack power-up today", str(cm.exception))
+        self.assertIn("already used a combat power-up", str(cm.exception))
         self.assertEqual(len(self.stack.usages()), 1)
 
     def test_steal_blocked_after_jinx(self):
@@ -545,7 +689,7 @@ class TestGuards(_PowerUpManagerTests):
         self.manager.jinx("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.steal("1", "3", self.qid)
-        self.assertIn("already used an attack power-up today", str(cm.exception))
+        self.assertIn("already used a combat power-up", str(cm.exception))
         self.assertEqual(self.players["1"].answer_streak, 1)
 
     def test_jinx_blocked_after_steal(self):
@@ -553,7 +697,7 @@ class TestGuards(_PowerUpManagerTests):
         self.manager.steal("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.jinx("1", "3", self.qid)
-        self.assertIn("already used an attack power-up today", str(cm.exception))
+        self.assertIn("already used a combat power-up", str(cm.exception))
         self.assertEqual(len(self.stack.usages()), 1)
 
     def test_jinx_allowed_after_rest(self):
@@ -724,14 +868,14 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
         self.manager.jinx("1", "2", self.qid)
         can_use, reason = self.manager.can_use_attack_powerup("1")
         self.assertFalse(can_use)
-        self.assertIn("already used an attack power-up", reason)
+        self.assertIn("already used a combat power-up", reason)
 
     def test_cannot_use_after_steal(self):
         """After stealing, a player cannot use another attack power-up."""
         self.manager.steal("1", "2", self.qid)
         can_use, reason = self.manager.can_use_attack_powerup("1")
         self.assertFalse(can_use)
-        self.assertIn("already used an attack power-up", reason)
+        self.assertIn("already used a combat power-up", reason)
 
     def test_can_use_after_rest(self):
         """After resting, a player can still use an attack power-up (rest is independent)."""

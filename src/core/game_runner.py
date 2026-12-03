@@ -366,6 +366,8 @@ class GameRunner:
                                 self.player_manager.set_streak(
                                     user_id, attacker.answer_streak + refund
                                 )
+                        for user_id, bonus in transition.insure_bonuses.items():
+                            self.player_manager.update_score(user_id, bonus)
                     self.data_manager.clear_stale_rest_multipliers(
                         self.daily_question_id
                     )
@@ -625,6 +627,7 @@ class GameRunner:
             emoji_stolen_from = self.config.get("JBOT_EMOJI_STOLEN_FROM")
             emoji_stealing = self.config.get("JBOT_EMOJI_STEALING")
             emoji_rest = self.config.get("JBOT_EMOJI_REST")
+            emoji_insured = self.config.get("JBOT_EMOJI_INSURED", "🛡️")
 
             powerups = self.data_manager.get_powerup_usages_for_question(
                 daily_question_id
@@ -654,6 +657,8 @@ class GameRunner:
                             result[target_id].append(emoji_stolen_from)
                 elif p_type == "rest":
                     result[user_id].append(emoji_rest)
+                elif p_type in ("insure", "insure_preload"):
+                    result[user_id].append(emoji_insured)
 
         return dict(result)
 

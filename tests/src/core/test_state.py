@@ -41,6 +41,11 @@ class TestDailyPlayerState(unittest.TestCase):
         state.stealing_from = "p2"
         self.assertTrue(state.attack_powerup_used_today)
 
+    def test_attack_powerup_used_today_insuring(self):
+        state = DailyPlayerState()
+        state.is_insured = True
+        self.assertTrue(state.attack_powerup_used_today)
+
     def test_attack_powerup_used_today_passive_effects(self):
         """Test that passive effects (being attacked) do not count as using a powerup."""
         state = DailyPlayerState()

@@ -101,6 +101,8 @@ class TestLiveReplayParity(unittest.TestCase):
             message = self.powerup_manager.jinx(user_id, target_id, self.question_id)
         elif action == "steal":
             message = self.powerup_manager.steal(user_id, target_id, self.question_id)
+        elif action == "insure":
+            message = self.powerup_manager.insure(user_id, self.question_id)
         elif action == "rest":
             message, _ = self.powerup_manager.rest(
                 user_id, self.question_id, self.question.answer
@@ -108,6 +110,12 @@ class TestLiveReplayParity(unittest.TestCase):
         else:
             self.fail(f"Unsupported parity action: {action}")
         self.messages.append(message)
+
+    def _preload_insure(self, user_id: str) -> None:
+        """Queue an overnight insure, then start the day that hydrates it."""
+        self.powerup_manager.insure(user_id, None)
+        self.powerup_manager.reset_daily_state()
+        self.powerup_manager.hydrate_pending_powerups(self.question_id)
 
     def _preload(self, action: str, user_id: str, target_id: str) -> None:
         """Queue an overnight power-up, then start the day that hydrates it."""
@@ -178,7 +186,7 @@ class TestLiveReplayParity(unittest.TestCase):
             "guesses_count": state.guesses_count,
             "bonuses": state.bonuses,
             "is_resting": state.is_resting,
-            "jinxed_by": state.jinxed_by,
+            "is_insured": state.is_insured,
             "steal_attempt_by": state.steal_attempt_by,
             "attacked_by": state.attacked_by,
             "jinx_target": state.jinx_target,
@@ -198,6 +206,62 @@ class TestLiveReplayParity(unittest.TestCase):
         self._guess("2", "4")
 
         self._assert_live_replay_parity()
+
+    def test_insure_then_forward_jinx_matches_replay(self):
+        self._powerup("insure", "2")
+        self._powerup("jinx", "1", "2")
+        self._guess("2", "4")
+
+        self._assert_live_replay_parity()
+        self.assertTrue(self.powerup_manager.daily_state["2"].is_insured)
+        self.assertEqual(self._player("2").answer_streak, 2)
+        # The halved share (12.5%) never exceeds half of the unmitigated one.
+        self.assertGreater(self._player("1").score, 100)
+
+    def test_insure_after_answering_matches_replay(self):
+        self._guess("1", "4")
+        self._powerup("insure", "1")
+
+        self._assert_live_replay_parity()
+
+    def test_insure_after_retroactive_jinx_of_insured_target_matches_replay(self):
+        self._powerup("insure", "2")
+        self._guess("2", "4")
+        self._powerup("jinx", "1", "2")
+
+        self._assert_live_replay_parity()
+
+    def test_overnight_insure_matches_replay(self):
+        self._preload_insure("1")
+        self._guess("1", "4")
+
+        self._assert_live_replay_parity()
+        self.assertTrue(self.powerup_manager.daily_state["1"].is_insured)
+
+    def test_rejected_replay_insure_after_jinx_changes_nothing(self):
+        self._powerup("jinx", "1", "2")
+        events = self.events
+        events.append(
+            PowerUpEvent(
+                timestamp=events[-1].timestamp,
+                user_id="2",
+                powerup_type="insure",
+                event_sequence=99,
+            )
+        )
+        simulator = DailyGameSimulator(
+            question=self.question,
+            answers=[self.question.answer],
+            hint_timestamp=None,
+            events=events,
+            initial_player_states=copy.deepcopy(self.initial_players),
+            config=self.config,
+        )
+
+        replay = simulator.run(apply_end_of_day=False)
+
+        self.assertFalse(simulator.daily_state["2"].is_insured)
+        self.assertEqual(replay["2"]["final_streak"], 2)
 
     def test_incorrect_guess_without_powerups_matches_replay(self):
         self._guess("2", "wrong")
@@ -885,8 +949,8 @@ class TestSQLiteRestartAndSettlement(unittest.TestCase):
         )
 
 
-class TestJinxWhiffRefundSettlement(unittest.TestCase):
-    """End-of-day settlement refunds part of a jinx when its target did not solve."""
+class _SettlementTestCase(unittest.TestCase):
+    """Real-stack fixture for end-of-day settlement (attacker streak 8, target 3)."""
 
     def setUp(self):
         self.db = Database(":memory:")
@@ -934,6 +998,10 @@ class TestJinxWhiffRefundSettlement(unittest.TestCase):
 
     def _answer(self, player_id):
         self.handler.handle_guess(player_id, player_id, "Answer")
+
+
+class TestJinxWhiffRefundSettlement(_SettlementTestCase):
+    """End-of-day settlement refunds part of a jinx when its target did not solve."""
 
     def test_target_misses_refunds_part_of_cost(self):
         self.powerups.jinx("attacker", "target", self.daily_question_id)
@@ -988,6 +1056,131 @@ class TestJinxWhiffRefundSettlement(unittest.TestCase):
 
         self.assertEqual(self._streak("attacker"), 7)
         self.assertEqual(self._streak("target"), 3)
+        self.assertEqual(self.powerups.daily_state, state_before)
+
+
+class TestInsureSettlement(_SettlementTestCase):
+    """End-of-day settlement pays the insure bonus and still refunds whiffed jinxes."""
+
+    def _score(self, player_id):
+        return self.player_manager.get_player(player_id).score
+
+    def _replay(self, initial_players):
+        simulator = DailyGameSimulator(
+            question=self.question,
+            answers=[self.question.answer],
+            hint_timestamp=None,
+            events=self.runner._fetch_daily_events(self.daily_question_id),
+            initial_player_states=initial_players,
+            config=self.config,
+        )
+        return simulator, simulator.run(apply_end_of_day=True)
+
+    def test_unattacked_solver_gets_flat_bonus(self):
+        self.powerups.insure("attacker", self.daily_question_id)
+        self._answer("attacker")
+        score_before = self._score("attacker")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._score("attacker"), score_before + 15)
+
+    def test_uninsured_solver_gets_no_bonus(self):
+        self._answer("attacker")
+        score_before = self._score("attacker")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._score("attacker"), score_before)
+
+    def test_insured_player_who_misses_gets_no_bonus(self):
+        self.powerups.insure("target", self.daily_question_id)
+        score_before = self._score("target")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._score("target"), score_before)
+        self.assertEqual(self._streak("target"), 0)
+
+    def test_insured_player_who_rests_gets_no_bonus(self):
+        self.powerups.insure("target", self.daily_question_id)
+        self.powerups.rest("target", self.daily_question_id, "Answer")
+        score_before = self._score("target")
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._score("target"), score_before)
+        self.assertEqual(self._streak("target"), 2)
+
+    def test_jinxed_insured_solver_gets_no_bonus(self):
+        self.powerups.insure("target", self.daily_question_id)
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self._answer("target")
+        self._answer("attacker")
+        scores_before = (self._score("attacker"), self._score("target"))
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(
+            (self._score("attacker"), self._score("target")), scores_before
+        )
+
+    def test_whiffed_jinx_on_insured_target_still_refunds_attacker(self):
+        self.powerups.insure("target", self.daily_question_id)
+        self.powerups.jinx("attacker", "target", self.daily_question_id)
+        self._answer("attacker")
+        # 8 - 2 (cost) + 1 (answer)
+        self.assertEqual(self._streak("attacker"), 7)
+
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._streak("attacker"), 8)
+        self.assertEqual(self._streak("target"), 0)
+
+    def test_live_settlement_matches_replay_with_bonus_and_jinx(self):
+        initial_players = copy.deepcopy(self.data_manager.get_all_players())
+        self.powerups.insure("attacker", self.daily_question_id)
+        self._answer("attacker")
+        self.powerups.jinx("target", "attacker", self.daily_question_id)
+
+        self.runner.end_daily_game()
+        simulator, replay = self._replay(initial_players)
+
+        for player_id in ("attacker", "target"):
+            with self.subTest(player_id=player_id):
+                self.assertEqual(
+                    self._score(player_id), replay[player_id]["final_score"]
+                )
+                self.assertEqual(
+                    self._streak(player_id), replay[player_id]["final_streak"]
+                )
+
+    def test_unattacked_replay_matches_live_bonus(self):
+        initial_players = copy.deepcopy(self.data_manager.get_all_players())
+        self.powerups.insure("attacker", self.daily_question_id)
+        self._answer("attacker")
+
+        self.runner.end_daily_game()
+        simulator, replay = self._replay(initial_players)
+
+        self.assertEqual(self._score("attacker"), replay["attacker"]["final_score"])
+        self.assertEqual(simulator.daily_state["attacker"].bonuses.get("insure"), 15)
+
+    def test_bonus_rolls_back_with_failed_settlement(self):
+        self.powerups.insure("attacker", self.daily_question_id)
+        self._answer("attacker")
+        score_before = self._score("attacker")
+        state_before = self.powerups.snapshot_transaction_state()
+
+        with patch.object(
+            self.data_manager,
+            "clear_stale_rest_multipliers",
+            side_effect=RuntimeError("injected end-of-day failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected end-of-day failure"):
+                self.runner.end_daily_game()
+
+        self.assertEqual(self._score("attacker"), score_before)
         self.assertEqual(self.powerups.daily_state, state_before)
 
 
