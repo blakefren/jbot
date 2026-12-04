@@ -10,7 +10,7 @@ This document defines the **expected** behavior for every interaction path. Use 
 
 ## Architecture
 
-```
+```text
 Discord Command (/power jinx, /power steal, /power rest)
          │
          ▼
@@ -148,11 +148,13 @@ The four combinations — **early-forward**, **early-retroactive**, **late-forwa
 Players can invoke `/power jinx` or `/power steal` **overnight** (when no question is active). The activation is stored immediately, but the effects are not applied until the morning question begins.
 
 **At command time (overnight)**:
+
 - The power-up is logged to `powerup_usage` with `question_id = NULL`.
 - The attacker's power-up slot is consumed for the next day.
 - For steal: the streak cost is **not** deducted yet.
 
 **At morning hydration** (before the question is announced):
+
 - All overnight rows are promoted to the new `question_id`.
 - Jinx and steal are activated against fresh daily state exactly as they would be in the **early-forward** daytime path.
 
@@ -165,9 +167,11 @@ After hydration, the day proceeds identically to any other early-forward jinx or
 ## REST
 
 ### Purpose
+
 Skip today's question. Freeze your streak (no reset). Stack multipliers for your **next** correct answer.
 
 ### When Available
+
 - Question is active (not overnight).
 - Player has not answered correctly today.
 - Player has not already rested today.
@@ -201,9 +205,11 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 ## JINX
 
 ### Purpose
+
 Silence **yourself** (the attacker) until the hint is sent. Parasitically siphon a fraction of the target's total score when they answer correctly. Each wrong guess the target makes deducts a penalty from the attacker.
 
 ### When Available
+
 - Attacker has not used a power-up today.
 - Target has not already been jinxed today.
 - Target is not resting today.
@@ -252,9 +258,11 @@ The outcome depends on whether the **attacker** (Early vs. Late) and the **targe
 ## STEAL
 
 ### Purpose
+
 Pay a streak cost upfront to receive all non-streak bonuses earned by the target.
 
 ### When Available
+
 - Attacker has not used a power-up today.
 - Target has not already had a steal attempted on them today.
 - Target is not resting today.

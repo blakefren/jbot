@@ -6,7 +6,7 @@ The jbot project follows a strict architectural pattern where **DataManager is t
 
 ## Architecture
 
-```
+```text
 ┌─────────────────┐
 │  Discord Cogs   │
 │  (trivia,       │
@@ -79,6 +79,7 @@ class DataManager:
 ### What NOT to Do
 
 ❌ **Don't do this:**
+
 ```python
 # In a cog or manager class
 from db.database import Database
@@ -92,6 +93,7 @@ class SomeCog:
 ```
 
 ✅ **Do this instead:**
+
 ```python
 # In a cog or manager class
 from src.core.data_manager import DataManager
@@ -111,6 +113,7 @@ Prefer real database instances over mocks. Mocks do not execute SQL, so column-n
 ### Database Tests
 
 When testing DataManager (or anything that runs SQL), use a real in-memory database built from `db/schema.sql`:
+
 ```python
 class TestDataManager(unittest.TestCase):
     def setUp(self):
@@ -128,10 +131,12 @@ Assert on stored state (re-read through DataManager), not on what a mocked query
 ### Workflow Tests
 
 When testing managers, cogs, or game flow, build a real stack and seed it:
+
 - `RealStack` / `make_stack` in `tests/src/core/_powerup_helpers.py`: `Database`, `DataManager`, and `PlayerManager` with seeded players and today's question.
 - `build_game_stack` in `tests/src/cogs/_game_stack.py`: adds a real `GameRunner` and `PowerUpManager`.
 
 Only these external boundaries should be mocked:
+
 - Discord API (channels, members, interactions)
 - Gemini API
 - `ConfigReader` and the question selector
@@ -158,6 +163,7 @@ When you need a new database operation:
 4. Document the method with docstrings
 
 Example:
+
 ```python
 def get_players_with_streak_above(self, min_streak: int) -> list[Player]:
     """
@@ -201,6 +207,7 @@ The `_db` attribute is marked as private (prefix `_`) to signal it should not be
 ### Import Checking
 
 Periodically run:
+
 ```bash
 # Check for Database imports outside of DataManager
 grep -r "from db.database import Database" src/ --exclude="*data_manager.py"

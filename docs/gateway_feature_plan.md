@@ -45,7 +45,7 @@ For every game channel (`#trivia`, `#leaderboard`, etc.):
 
 ### `.env.template` additions
 
-```
+```text
 # Gateway / Onboarding
 JBOT_RULES_CHANNEL_ID=todo
 ```
@@ -96,6 +96,7 @@ Contains two classes:
 The `custom_id` is required — discord.py matches incoming button interactions to a registered view by this ID. Without it, interactions fail after a restart.
 
 **Button callback logic:**
+
 1. Resolve the `players` role by name from the guild.
 2. If the role doesn't exist: respond ephemerally with an error and log a warning.
 3. If the member already has the role: respond ephemerally `"You're already a Player!"`.
@@ -119,7 +120,7 @@ The `custom_id` is required — discord.py matches incoming button interactions 
 
 ## Embed Content
 
-```
+```text
 Title:  📋 Welcome to jbot!
 Color:  discord.Color.blurple()
 

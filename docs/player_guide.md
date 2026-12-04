@@ -8,7 +8,7 @@ Welcome! This covers everything you need to know to play, score, and compete.
 
 A trivia question is posted every morning. Guess as early as you can — answering **early and in fewer tries** earns bonus points. The hint drops at 7 PM PT, and the answer is revealed at 8 PM PT.
 
-```
+```text
 8:00 AM PT   Question posted
 7:00 PM PT   Hint posted — before-hint window closes
 8:00 PM PT   Answer revealed, scores & leaderboard posted
@@ -31,7 +31,7 @@ Use the **Answer** button or `/answer <your guess>`. Your reply is **private** �
 
 Each question has a **base value** (usually 100 pts). Bonuses stack on top:
 
-```
+```text
 Bonus              Pts      Condition
 ──────────────────────────────────────────────────────────
 🎯 First try       +20      Correct on your first guess
@@ -46,7 +46,8 @@ Bonus              Pts      Condition
 ```
 
 A perfect round — first try, before the hint, first correct, with a 5-day streak — adds **+65** on top of the base, and long streaks keep growing it.
-* Crowd Wisdom only applies when not everyone solves (at least one wrong/rest), starts at +100% for a sole solver, and decays as more players solve.
+
+- Crowd Wisdom only applies when not everyone solves (at least one wrong/rest), starts at +100% for a sole solver, and decays as more players solve.
 
 ---
 
@@ -69,6 +70,7 @@ You get **one combat power-up per day** — **jinx** (offense) or **insure** (de
 **Skip today without losing your streak.** Your streak is frozen — it won't reset, but it won't grow either.
 
 **Bonus:** Earn stacking multipliers on your next correct answer. Each rest day adds **10%** if you're in first place, scaling up to **50%** if you're in last place (based on the standings when you rest — season standings during a season):
+
 - Mid-pack rest = about +30%
 - Resting twice in a row adds both bonuses together (e.g. 2 rests from last place = ×2.0)
 - The lower your rank, the bigger the boost, so resting is a way to climb back up.
@@ -89,6 +91,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 **Refund:** If your target doesn't solve the question today (they miss it or rest), you get **1 streak day back** at the end of the day.
 
 **Timing matters:**
+
 - **Target hasn't answered yet** — the transfer fires when *they* answer.
 - **Target already answered** — you immediately receive **25%** of their score earned.
 - **Overnight** — a queued jinx pays its streak cost when the next question starts.
@@ -111,7 +114,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 
 ## 📋 Commands
 
-```
+```text
 /answer <guess>        Submit a guess (private)
 /game status           Time until next event; your score & streak
 /game profile          Your personal stats and accuracy
@@ -127,10 +130,12 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 The game runs on **monthly seasons**. Points reset at the start of each calendar month, giving everyone a fresh shot at the top spot. All-time stats are always preserved.
 
 ### What Resets Each Season
+
 - **Season score** — back to 0, race begins again
 - **Streak** — resets on the first question of the new season
 
 ### What Carries Over
+
 - Your **lifetime total score** (visible with `all_time:True` in the leaderboard or stats)
 - Lifetime correct answers, first answers, and personal bests
 - Your **trophy collection** (see below)

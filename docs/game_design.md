@@ -23,6 +23,7 @@ No single bonus is large enough to overcome a multi-week streak advantage. The h
 ### 3. Every day is a fresh decision
 
 Even with their streak on the line, players make interesting decisions each day:
+
 - *Do I guess before the hint and risk burning tries?*
 - *Do I rest today to protect my streak and bank a multiplier?*
 - *Is today a good day to use my jinx or steal — or should I preload it tonight before the next question?*
@@ -62,20 +63,25 @@ Admins can add accepted answers after the fact. When they do, all scores for tha
 ## The Daily Loop
 
 ### Morning
+
 The question is posted to the game channel. The leaderboard is posted simultaneously. Players are @-mentioned with a morning ping.
 
 ### Guessing
+
 Players submit guesses at any time. Each guess is private — only the guesser sees their correct/incorrect feedback. When a player answers correctly, a **public announcement** is made: the player's name, how many tries it took, and the points they earned. The standings shift in real-time throughout the day.
 
 Players get unlimited wrong guesses, but only the first few correct-try milestones earn bonus points. Getting it right on a later attempt still earns base points — just no try bonus.
 
 ### Reminder / Hint Reveal
+
 The hint is revealed in a reminder message. This is also a **deadline**: the before-hint window closes at this moment. Players who answer after the hint can still earn all other bonuses, but not the before-hint bonus.
 
 ### Evening / Answer Reveal
+
 The answer is revealed. Scores are finalized. The evening leaderboard posts with **badges** showing each player's notable achievements for the day. Streaks reset for players who didn't answer. The day ends.
 
 ### Overnight
+
 Players can use power-ups overnight to preload them for the next day's question. The target and power-up type are locked in, but effects don't apply until morning — at which point the preloaded power-up behaves identically to one placed first thing in the morning.
 
 ---
