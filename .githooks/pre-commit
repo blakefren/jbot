@@ -1,0 +1,14 @@
+#!/bin/sh
+# Versioned pre-commit hook. Enable once per clone with:
+#   git config core.hooksPath .githooks
+# Bypass in an emergency with: git commit --no-verify
+
+if [ -x .venv/Scripts/python.exe ]; then
+    PY=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then
+    PY=.venv/bin/python
+else
+    PY=python
+fi
+
+exec "$PY" scripts/check.py --coverage

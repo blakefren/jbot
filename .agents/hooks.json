@@ -1,0 +1,25 @@
+{
+  "format-on-edit": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ../scripts/agent_hook.py format",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  },
+  "check-before-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python ../scripts/agent_hook.py stop",
+        "timeout": 900
+      }
+    ]
+  }
+}
