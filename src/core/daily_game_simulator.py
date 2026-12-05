@@ -79,9 +79,8 @@ class DailyGameSimulator:
         return self.calculate_final_results()
 
     def handle_powerup(self, event: PowerUpEvent):
-        if event.powerup_type in {"rest_wakeup", "crowd_wisdom"}:
-            # Rest bonus was already applied during handle_guess (before jinx resolution)
-            pass
+        if event.powerup_type in {"rest_wakeup", "crowd_wisdom", "insure_bonus"}:
+            # Derived bonus markers are recomputed during handle_guess / end_of_day.
             return
 
         player = self.initial_player_states.get(event.user_id)

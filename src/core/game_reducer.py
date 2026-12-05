@@ -345,9 +345,11 @@ class DailyGameReducer:
         prev_streak_keepers: set[str] | None = None,
         apply_streak_resets: bool = True,
         apply_crowd_wisdom: bool = True,
+        apply_insure_bonus: bool = True,
         already_awarded_crowd_wisdom: set[str] | None = None,
+        already_awarded_insure: set[str] | None = None,
     ) -> ReducerResult:
-        """Settle streaks and Crowd Wisdom from one deterministic daily snapshot."""
+        """Settle streaks, insurance payouts, and Crowd Wisdom deterministically."""
         next_state = deepcopy(dict(daily_state))
         previous_keepers = prev_streak_keepers or set()
         transition = EndOfDayTransition()
@@ -379,6 +381,22 @@ class DailyGameReducer:
                     state.streak_delta += self.jinx_whiff_refund
                     transition.jinx_refunds[user_id] = self.jinx_whiff_refund
 
+        # Applied before Crowd Wisdom so the unattacked insurance payout is included
+        # in Crowd Wisdom multiplication and credited before evening standings/roles.
+        if apply_insure_bonus and self.insure_unattacked_bonus > 0:
+            awarded_insure = already_awarded_insure or set()
+            for user_id, state in next_state.items():
+                if (
+                    state.is_insured
+                    and state.is_correct
+                    and not state.attacked_by
+                    and user_id not in awarded_insure
+                    and "insure" not in state.bonuses
+                ):
+                    state.score_earned += self.insure_unattacked_bonus
+                    state.bonuses["insure"] = self.insure_unattacked_bonus
+                    transition.insure_bonuses[user_id] = self.insure_unattacked_bonus
+
         if apply_crowd_wisdom:
             correct_solvers, active_participants = self._count_active_players(
                 next_state
@@ -409,20 +427,6 @@ class DailyGameReducer:
                             state.score_earned += bonus
                             state.bonuses["crowd_wisdom"] = bonus
                             transition.crowd_wisdom_bonuses[user_id] = bonus
-
-        # Applied after Crowd Wisdom so live (evening, then end_daily) and replay
-        # (one pass) agree: the flat insurance bonus is never multiplied.
-        if apply_streak_resets and self.insure_unattacked_bonus > 0:
-            for user_id, state in next_state.items():
-                if (
-                    state.is_insured
-                    and state.is_correct
-                    and not state.attacked_by
-                    and "insure" not in state.bonuses
-                ):
-                    state.score_earned += self.insure_unattacked_bonus
-                    state.bonuses["insure"] = self.insure_unattacked_bonus
-                    transition.insure_bonuses[user_id] = self.insure_unattacked_bonus
 
         return ReducerResult(next_state, transition)
 

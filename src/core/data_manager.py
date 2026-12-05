@@ -1139,6 +1139,16 @@ class DataManager:
         rows = self._db.execute_query(query, (daily_question_id,))
         return {row["user_id"] for row in rows}
 
+    def get_insure_bonus_awarded_user_ids(self, daily_question_id: int) -> set[str]:
+        """Returns user IDs that already received the unattacked insure bonus today."""
+        query = """
+            SELECT DISTINCT user_id
+            FROM powerup_usage
+            WHERE question_id = ? AND powerup_type = 'insure_bonus'
+        """
+        rows = self._db.execute_query(query, (daily_question_id,))
+        return {row["user_id"] for row in rows}
+
     def get_last_correct_guess_date(self, player_id: str) -> Optional[date]:
         """
         Retrieves the date of the last correct guess for a player.

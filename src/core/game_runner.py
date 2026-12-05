@@ -353,10 +353,16 @@ class GameRunner:
                             if previous_question_id is not None
                             else set()
                         )
+                        already_awarded_insure_ids = (
+                            self.data_manager.get_insure_bonus_awarded_user_ids(
+                                self.daily_question_id
+                            )
+                        )
                         transition = powerup_manager.reduce_end_of_day(
                             initial_players,
                             prev_streak_keepers=previous_keepers,
                             apply_crowd_wisdom=False,
+                            already_awarded_insure=already_awarded_insure_ids,
                         )
                         for user_id in transition.streak_resets:
                             self.player_manager.reset_streak(user_id)
@@ -368,6 +374,9 @@ class GameRunner:
                                 )
                         for user_id, bonus in transition.insure_bonuses.items():
                             self.player_manager.update_score(user_id, bonus)
+                            self.data_manager.log_powerup_usage(
+                                user_id, "insure_bonus", None, self.daily_question_id
+                            )
                     self.data_manager.clear_stale_rest_multipliers(
                         self.daily_question_id
                     )
@@ -1022,12 +1031,23 @@ class GameRunner:
                         self.daily_question_id
                     )
                 )
+                already_awarded_insure_ids = (
+                    self.data_manager.get_insure_bonus_awarded_user_ids(
+                        self.daily_question_id
+                    )
+                )
                 transition = powerup_manager.reduce_end_of_day(
                     initial_players,
                     apply_streak_resets=False,
                     apply_crowd_wisdom=True,
                     already_awarded_crowd_wisdom=already_awarded_user_ids,
+                    already_awarded_insure=already_awarded_insure_ids,
                 )
+                for user_id, bonus in transition.insure_bonuses.items():
+                    self.player_manager.update_score(user_id, bonus)
+                    self.data_manager.log_powerup_usage(
+                        user_id, "insure_bonus", None, self.daily_question_id
+                    )
                 for user_id, bonus in transition.crowd_wisdom_bonuses.items():
                     self.player_manager.update_score(user_id, bonus)
                     self.data_manager.log_powerup_usage(

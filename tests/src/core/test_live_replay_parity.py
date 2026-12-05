@@ -1166,6 +1166,31 @@ class TestInsureSettlement(_SettlementTestCase):
         self.assertEqual(self._score("attacker"), replay["attacker"]["final_score"])
         self.assertEqual(simulator.daily_state["attacker"].bonuses.get("insure"), 15)
 
+    def test_insure_bonus_settled_before_crowd_wisdom_and_not_double_paid(self):
+        self.runner.config = self.config
+        self.runner.answer_checker = AnswerChecker()
+        self.powerups.insure("attacker", self.daily_question_id)
+        self._answer("attacker")
+        # A second active participant misses so Crowd Wisdom multiplier is 1.0 (+100%).
+        self.handler.handle_guess("target", "Target", "wrong")
+        daytime_score = self._score("attacker")
+
+        summary = self.runner.apply_crowd_wisdom_bonus()
+
+        # +15 insure bonus is credited first, then Crowd Wisdom (+100%) doubles
+        # (daytime_score + 15) before evening roles/leaderboards run.
+        expected_cw = daytime_score + 15
+        self.assertEqual(summary["multiplier"], 1.0)
+        self.assertEqual(summary["total_bonus_points"], expected_cw)
+        self.assertEqual(self._score("attacker"), daytime_score + 15 + expected_cw)
+
+        # Calling apply_crowd_wisdom_bonus or end_daily_game afterwards is idempotent.
+        self.runner.apply_crowd_wisdom_bonus()
+        self.runner.end_daily_game()
+
+        self.assertEqual(self._score("attacker"), daytime_score + 15 + expected_cw)
+        self.assertEqual(self.runner.verify_daily_play(self.daily_question_id), [])
+
     def test_bonus_rolls_back_with_failed_settlement(self):
         self.powerups.insure("attacker", self.daily_question_id)
         self._answer("attacker")

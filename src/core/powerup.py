@@ -306,7 +306,9 @@ class PowerUpManager(BaseManager):
         prev_streak_keepers: set[str] | None = None,
         apply_streak_resets: bool = True,
         apply_crowd_wisdom: bool = True,
+        apply_insure_bonus: bool = True,
         already_awarded_crowd_wisdom: set[str] | None = None,
+        already_awarded_insure: set[str] | None = None,
     ):
         """Apply the shared end-of-day settlement and retain its next state."""
         result = self.reducer.reduce_end_of_day(
@@ -315,7 +317,9 @@ class PowerUpManager(BaseManager):
             prev_streak_keepers=prev_streak_keepers,
             apply_streak_resets=apply_streak_resets,
             apply_crowd_wisdom=apply_crowd_wisdom,
+            apply_insure_bonus=apply_insure_bonus,
             already_awarded_crowd_wisdom=already_awarded_crowd_wisdom,
+            already_awarded_insure=already_awarded_insure,
         )
         self._adopt_daily_state(result.daily_state)
         return result.transition
