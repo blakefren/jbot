@@ -70,6 +70,15 @@ class TestOvernightJinx(unittest.TestCase):
         self.assertIn("already being targeted", str(cm.exception))
         self.assertEqual(len(stack.usages()), 1)
 
+    def test_overnight_jinx_blocks_retaliation_after_restart(self):
+        manager, stack = _make_manager(self)
+        manager.jinx("attacker", "target", question_id=None)
+        manager.reset_daily_state()
+        with self.assertRaises(PowerUpError) as cm:
+            manager.jinx("target", "attacker", question_id=None)
+        self.assertIn("retaliate", str(cm.exception))
+        self.assertEqual(stack.usages(), [("attacker", "jinx_preload", "target", None)])
+
 
 class TestOvernightSteal(unittest.TestCase):
     def test_overnight_steal_logs_preload_type(self):
@@ -159,6 +168,53 @@ class TestHydration(unittest.TestCase):
         self.assertFalse(manager._get_daily_state("attacker").attack_powerup_used_today)
         self.assertEqual(stack.usages(), [])
         self.assertEqual(stack.players["attacker"].answer_streak, 5)
+
+    def test_hydrate_drops_preloads_when_streak_reset_overnight(self):
+        """Season rollover resetting streaks to 0 drops jinx/insure preloads instead of granting free ones."""
+        manager, stack = _make_manager(self)
+        manager.jinx("attacker", "target", question_id=None)
+        manager.insure("third", question_id=None)
+        manager.reset_daily_state()
+        # Simulate monthly season rollover resetting streaks before hydration.
+        stack.player_manager.set_streak("attacker", 0)
+        stack.player_manager.set_streak("third", 0)
+
+        next_day_id = stack.new_question_day()
+        manager.hydrate_pending_powerups(question_id=next_day_id)
+
+        self.assertFalse(manager._get_daily_state("attacker").attack_powerup_used_today)
+        self.assertIsNone(manager._get_daily_state("target").jinxed_by)
+        self.assertFalse(manager._get_daily_state("third").is_insured)
+        self.assertEqual(stack.usages(), [])
+
+    def test_hydrate_skips_and_deletes_conflicting_preloads_without_aborting(self):
+        """Conflicting jinx/insure preloads are discarded cleanly so valid preloads still hydrate."""
+        manager, stack = _make_manager(self)
+        # 1. Valid jinx: attacker -> target
+        stack.data_manager.log_powerup_usage("attacker", "jinx_preload", "target", None)
+        # 2. Conflicting retaliatory jinx: target -> attacker
+        stack.data_manager.log_powerup_usage("target", "jinx_preload", "attacker", None)
+        # 3. Conflicting insurance fraud: target tries to insure after being jinxed
+        stack.data_manager.log_powerup_usage("target", "insure_preload", None, None)
+        # 4. Valid insure: third insures
+        stack.data_manager.log_powerup_usage("third", "insure_preload", None, None)
+
+        next_day_id = stack.new_question_day()
+        manager.hydrate_pending_powerups(question_id=next_day_id)
+
+        self.assertEqual(manager._get_daily_state("target").jinxed_by, "attacker")
+        self.assertFalse(manager._get_daily_state("target").is_insured)
+        self.assertIsNone(manager._get_daily_state("attacker").jinxed_by)
+        self.assertTrue(manager._get_daily_state("third").is_insured)
+        self.assertEqual(stack.players["target"].answer_streak, 4)
+        self.assertEqual(stack.players["third"].answer_streak, 2)
+        self.assertEqual(
+            stack.usages(),
+            [
+                ("attacker", "jinx_preload", "target", next_day_id),
+                ("third", "insure_preload", None, next_day_id),
+            ],
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -58,6 +58,7 @@ class PowerUpError(Exception):
 
 
 COMBAT_USED_MESSAGE = "You have already used a combat power-up (jinx or insure) today."
+OVERLOAD_QUEUED_MESSAGE = "You already have a powerup queued for tomorrow."
 INSURANCE_FRAUD_MESSAGE = (
     "🚨 Insurance fraud! You can't buy insurance after you've already been "
     "jinxed. Nice try."
@@ -174,7 +175,9 @@ class PowerUpManager(BaseManager):
             return False, "You are resting today. You cannot submit any guesses."
         return True, ""
 
-    def can_use_attack_powerup(self, player_id: str) -> tuple[bool, str]:
+    def can_use_attack_powerup(
+        self, player_id: str, question_id: int | None = None
+    ) -> tuple[bool, str]:
         """
         Check if a player can use their daily combat power-up (jinx or insure).
         Returns (bool, reason).
@@ -182,6 +185,8 @@ class PowerUpManager(BaseManager):
         state = self._get_daily_state(player_id)
         if state.attack_powerup_used_today:
             return False, COMBAT_USED_MESSAGE
+        if question_id is None and self.data_manager.get_pending_powerup(player_id):
+            return False, OVERLOAD_QUEUED_MESSAGE
         return True, ""
 
     def can_rest(self, player_id: str) -> tuple[bool, str]:
@@ -388,14 +393,24 @@ class PowerUpManager(BaseManager):
         if transition.rejection_reason == "insurance_fraud":
             raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
 
+    def _has_pending_overnight_attack(self, attacker_id: str, victim_id: str) -> bool:
+        """Return whether attacker_id has an unapplied overnight attack on victim_id."""
+        return any(
+            row["user_id"] == attacker_id
+            and row["target_user_id"] == victim_id
+            and row["powerup_type"] in {"jinx_preload", "steal_preload"}
+            for row in self.data_manager.get_pending_powerups()
+        )
+
     @serialize_game_action
     @_transactional_powerup_action
     def hydrate_pending_powerups(self, question_id: int):
         """
         Applies overnight pre-loaded powerups to the current day's daily_state.
         Called at the start of a new question day before the question is announced.
-        Streak costs for jinx_preload and steal_preload are deducted here at hydration,
-        not at pre-load time.
+        Streak costs for jinx_preload, insure_preload, and steal_preload are
+        re-validated and deducted here at hydration; invalid or conflicting
+        preload rows are logged and discarded so question setup never aborts.
         """
         if not isinstance(question_id, int) or question_id <= 0:
             logging.warning(
@@ -403,15 +418,64 @@ class PowerUpManager(BaseManager):
                 question_id,
             )
             return
-        pending = self.data_manager.apply_pending_powerups(question_id)
+        pending = self.data_manager.get_pending_powerups()
         for row in pending:
+            usage_id = row["id"]
             attacker_id = row["user_id"]
             target_id = row["target_user_id"]
             ptype = row["powerup_type"]
 
+            player = self.player_manager.get_player(attacker_id)
+            if not player:
+                logging.warning(
+                    "[Hydration] Dropping overnight %s for unknown player %s.",
+                    ptype,
+                    attacker_id,
+                )
+                self.data_manager.delete_pending_powerup(usage_id)
+                continue
+
+            if self._get_daily_state(attacker_id).attack_powerup_used_today:
+                logging.warning(
+                    "[Hydration] Dropping duplicate overnight %s for %s.",
+                    ptype,
+                    attacker_id,
+                )
+                self.data_manager.delete_pending_powerup(usage_id)
+                continue
+
+            initial_streak = player.answer_streak
+
             if ptype == "jinx_preload":
-                attacker = self.player_manager.get_player(attacker_id)
-                initial_streak = attacker.answer_streak if attacker else 0
+                target = (
+                    self.player_manager.get_player(target_id) if target_id else None
+                )
+                if not target or attacker_id == target_id:
+                    logging.warning(
+                        "[Hydration] Dropping overnight jinx for %s -> %s: invalid target.",
+                        attacker_id,
+                        target_id,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                if self._get_daily_state(target_id).jinxed_by:
+                    logging.warning(
+                        "[Hydration] Dropping overnight jinx for %s -> %s: target already jinxed.",
+                        attacker_id,
+                        target_id,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                if initial_streak < self.reducer.jinx_streak_cost:
+                    logging.warning(
+                        "[Hydration] Dropping overnight jinx for %s: streak %d < %d.",
+                        attacker_id,
+                        initial_streak,
+                        self.reducer.jinx_streak_cost,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+
                 transition = self._reduce_powerup(
                     PowerUpEvent(
                         timestamp=None,
@@ -421,7 +485,16 @@ class PowerUpManager(BaseManager):
                     ),
                     initial_streak=initial_streak,
                 )
-                self._raise_for_rejected_powerup(transition, target_id)
+                if transition.rejection_reason:
+                    logging.warning(
+                        "[Hydration] Dropping overnight jinx for %s -> %s: %s",
+                        attacker_id,
+                        target_id,
+                        transition.rejection_reason,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                self.data_manager.promote_pending_powerup(usage_id, question_id)
                 if transition.streak_deducted > 0:
                     self.player_manager.set_streak(
                         attacker_id, initial_streak - transition.streak_deducted
@@ -433,8 +506,15 @@ class PowerUpManager(BaseManager):
                     transition.streak_deducted,
                 )
             elif ptype == "insure_preload":
-                player = self.player_manager.get_player(attacker_id)
-                initial_streak = player.answer_streak if player else 0
+                if initial_streak < self.reducer.insure_streak_cost:
+                    logging.warning(
+                        "[Hydration] Dropping overnight insure for %s: streak %d < %d.",
+                        attacker_id,
+                        initial_streak,
+                        self.reducer.insure_streak_cost,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
                 transition = self._reduce_powerup(
                     PowerUpEvent(
                         timestamp=None, user_id=attacker_id, powerup_type=ptype
@@ -442,13 +522,14 @@ class PowerUpManager(BaseManager):
                     initial_streak=initial_streak,
                 )
                 if transition.rejection_reason:
-                    # Don't fail the whole day's hydration over one bad insurance claim.
                     logging.warning(
-                        "[Hydration] Skipping overnight insure for %s: %s",
+                        "[Hydration] Dropping overnight insure for %s: %s",
                         attacker_id,
                         transition.rejection_reason,
                     )
+                    self.data_manager.delete_pending_powerup(usage_id)
                     continue
+                self.data_manager.promote_pending_powerup(usage_id, question_id)
                 if transition.streak_deducted > 0:
                     self.player_manager.set_streak(
                         attacker_id, initial_streak - transition.streak_deducted
@@ -459,8 +540,33 @@ class PowerUpManager(BaseManager):
                     transition.streak_deducted,
                 )
             elif ptype == "steal_preload":
-                thief = self.player_manager.get_player(attacker_id)
-                initial_streak = thief.answer_streak if thief else 0
+                target = (
+                    self.player_manager.get_player(target_id) if target_id else None
+                )
+                if not target or attacker_id == target_id:
+                    logging.warning(
+                        "[Hydration] Dropping overnight steal for %s -> %s: invalid target.",
+                        attacker_id,
+                        target_id,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                if self._get_daily_state(target_id).steal_attempt_by:
+                    logging.warning(
+                        "[Hydration] Dropping overnight steal for %s -> %s: target already targeted.",
+                        attacker_id,
+                        target_id,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                if initial_streak < 1:
+                    logging.warning(
+                        "[Hydration] Dropping overnight steal for %s: streak %d < 1.",
+                        attacker_id,
+                        initial_streak,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
                 transition = self._reduce_powerup(
                     PowerUpEvent(
                         timestamp=None,
@@ -470,7 +576,16 @@ class PowerUpManager(BaseManager):
                     ),
                     initial_streak=initial_streak,
                 )
-                self._raise_for_rejected_powerup(transition, target_id)
+                if transition.rejection_reason:
+                    logging.warning(
+                        "[Hydration] Dropping overnight steal for %s -> %s: %s",
+                        attacker_id,
+                        target_id,
+                        transition.rejection_reason,
+                    )
+                    self.data_manager.delete_pending_powerup(usage_id)
+                    continue
+                self.data_manager.promote_pending_powerup(usage_id, question_id)
                 streak_deducted = transition.streak_deducted
                 if streak_deducted > 0:
                     self.player_manager.set_streak(
@@ -517,12 +632,16 @@ class PowerUpManager(BaseManager):
         if question_id is None:
             # --- Overnight pre-load path ---
             if self.data_manager.get_pending_powerup(attacker_id):
-                raise PowerUpError("You already have a powerup queued for tomorrow.")
+                raise PowerUpError(OVERLOAD_QUEUED_MESSAGE)
             if self.data_manager.get_pending_powerup_for_target(
                 target_id, "jinx_preload"
             ):
                 raise PowerUpError(
                     f"<@{target_id}> is already being targeted by a Jinx!"
+                )
+            if self._has_pending_overnight_attack(target_id, attacker_id):
+                raise PowerUpError(
+                    f"You can't retaliate against <@{target_id}> today after being attacked!"
                 )
             require_streak()
 
@@ -981,7 +1100,17 @@ class PowerUpManager(BaseManager):
             List of (player_id, player_name) tuples sorted by score descending
         """
         all_players = self.player_manager.get_all_players()
-        attacker_state = self._get_daily_state(attacker_id)
+        pending_jinxed_targets: set[str] = set()
+        pending_attackers_of_me: set[str] = set()
+        if question_id is None:
+            for row in self.data_manager.get_pending_powerups():
+                if row["powerup_type"] == "jinx_preload" and row["target_user_id"]:
+                    pending_jinxed_targets.add(str(row["target_user_id"]))
+                if row["powerup_type"] in {"jinx_preload", "steal_preload"} and str(
+                    row["target_user_id"]
+                ) == str(attacker_id):
+                    pending_attackers_of_me.add(str(row["user_id"]))
+
         valid_targets = []
 
         for player_id, player_obj in all_players.items():
@@ -991,8 +1120,8 @@ class PowerUpManager(BaseManager):
 
             target_state = self._get_daily_state(player_id)
 
-            # Skip already jinxed players
-            if target_state.jinxed_by:
+            # Skip already jinxed players (in-memory or persisted overnight preload)
+            if target_state.jinxed_by or player_id in pending_jinxed_targets:
                 continue
 
             # Skip resting players
@@ -1000,8 +1129,11 @@ class PowerUpManager(BaseManager):
                 continue
 
             # Skip if attacker has been attacked by target (retaliation block)
-            if self.reducer.is_retaliation_blocked(
-                self.daily_state, attacker_id, player_id
+            if (
+                self.reducer.is_retaliation_blocked(
+                    self.daily_state, attacker_id, player_id
+                )
+                or player_id in pending_attackers_of_me
             ):
                 continue
 

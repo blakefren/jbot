@@ -59,6 +59,7 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
         self.player_manager = PlayerManager(self.data_manager)
         for player_id, name in (("thief", "Thief"), ("target", "Target")):
             self.data_manager.create_player(player_id, name)
+        self.player_manager.set_streak("thief", 5)
 
         # The question selector wraps the dataset readers and Gemini.
         self.mock_question_selector = MagicMock()

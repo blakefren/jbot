@@ -1547,6 +1547,23 @@ class TestValidJinxTargetsFiltering(_PowerUpManagerTests):
         valid_targets = self.manager.get_valid_jinx_targets("1")
         self.assertEqual([pid for pid, _ in valid_targets], ["3", "2"])
 
+    def test_overnight_restart_filters_pending_jinx_target_and_attacker(self):
+        """After an overnight restart, persisted jinx_preload rows filter targets and retaliation."""
+        self.manager.jinx("1", "2", None)
+        self.manager.reset_daily_state()
+
+        # Player 3 cannot also target Player 2 overnight
+        targets_for_3 = [
+            pid for pid, _ in self.manager.get_valid_jinx_targets("3", question_id=None)
+        ]
+        self.assertEqual(targets_for_3, ["1"])
+
+        # Player 2 cannot retaliate against Player 1 overnight
+        targets_for_2 = [
+            pid for pid, _ in self.manager.get_valid_jinx_targets("2", question_id=None)
+        ]
+        self.assertEqual(targets_for_2, ["3"])
+
 
 class TestValidStealTargetsFiltering(_PowerUpManagerTests):
     """Test the get_valid_steal_targets filtering method."""

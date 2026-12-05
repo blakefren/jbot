@@ -739,7 +739,9 @@ class GameActionView(discord.ui.View):
         # Early check: can the player use an attack power-up today?
         manager = self.bot.game.managers.get("powerup")
         if manager:
-            can_use, reason = manager.can_use_attack_powerup(attacker_id)
+            can_use, reason = manager.can_use_attack_powerup(
+                attacker_id, self.bot.game.daily_question_id
+            )
             if not can_use:
                 await interaction.response.send_message(reason, ephemeral=True)
                 return

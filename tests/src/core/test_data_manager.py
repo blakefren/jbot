@@ -1462,6 +1462,34 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         self.assertEqual(usages[0]["user_id"], "attacker")
         self.assertEqual(usages[0]["target_user_id"], "target")
 
+    def test_promote_and_delete_pending_powerup(self):
+        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
+        dq_id = self.data_manager.log_daily_question(q)
+        self._insert_preload("attacker", "jinx_preload", "target")
+        self._insert_preload("target", "insure_preload", None)
+
+        pending = self.data_manager.get_pending_powerups()
+        self.assertEqual(len(pending), 2)
+        self.data_manager.delete_pending_powerup(pending[0]["id"])
+        self.data_manager.promote_pending_powerup(pending[1]["id"], dq_id)
+
+        self.assertEqual(self.data_manager.get_pending_powerups(), [])
+        usages = self.data_manager.get_powerup_usages_for_question(dq_id)
+        self.assertEqual(
+            [(u["user_id"], u["powerup_type"], u["event_sequence"]) for u in usages],
+            [("target", "insure_preload", 1)],
+        )
+
+    def test_get_insure_bonus_awarded_user_ids(self):
+        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
+        dq_id = self.data_manager.log_daily_question(q)
+        self.data_manager.log_powerup_usage("attacker", "insure", None, dq_id)
+        self.data_manager.log_powerup_usage("attacker", "insure_bonus", None, dq_id)
+
+        self.assertEqual(
+            self.data_manager.get_insure_bonus_awarded_user_ids(dq_id), {"attacker"}
+        )
+
 
 class TestRollbackQuestionDay(unittest.TestCase):
     """Integration tests for DataManager.rollback_question_day using a real :memory: DB."""

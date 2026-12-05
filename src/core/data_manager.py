@@ -981,25 +981,41 @@ class DataManager:
         results = self._db.execute_query(query, (target_user_id, powerup_type))
         return results[0] if results else None
 
-    def apply_pending_powerups(self, question_id: int) -> list[dict]:
-        """
-        Marks all unapplied overnight preload powerups as applied to the given question.
-        Returns the list of rows that were updated.
-        """
-        pending = self._db.execute_query(
+    def get_pending_powerups(self) -> list[dict]:
+        """Returns all unapplied overnight preload powerups in insertion order."""
+        rows = self._db.execute_query(
             "SELECT * FROM powerup_usage"
             " WHERE question_id IS NULL AND powerup_type IN"
             " ('jinx_preload', 'steal_preload', 'insure_preload')"
             " ORDER BY id"
         )
+        return list(rows) if rows else []
+
+    def promote_pending_powerup(self, usage_id: int, question_id: int) -> None:
+        """Assigns an unapplied overnight preload row to the given question."""
+        self._db.execute_update(
+            "UPDATE powerup_usage SET question_id = ?, event_sequence = ("
+            + _NEXT_EVENT_SEQUENCE
+            + ") WHERE id = ? AND question_id IS NULL",
+            (question_id, question_id, question_id, usage_id),
+        )
+
+    def delete_pending_powerup(self, usage_id: int) -> None:
+        """Deletes a rejected unapplied overnight preload row."""
+        self._db.execute_update(
+            "DELETE FROM powerup_usage WHERE id = ? AND question_id IS NULL",
+            (usage_id,),
+        )
+
+    def apply_pending_powerups(self, question_id: int) -> list[dict]:
+        """
+        Marks all unapplied overnight preload powerups as applied to the given question.
+        Returns the list of rows that were updated.
+        """
+        pending = self.get_pending_powerups()
         for row in pending:
-            self._db.execute_update(
-                "UPDATE powerup_usage SET question_id = ?, event_sequence = ("
-                + _NEXT_EVENT_SEQUENCE
-                + ") WHERE id = ? AND question_id IS NULL",
-                (question_id, question_id, question_id, row["id"]),
-            )
-        return list(pending) if pending else []
+            self.promote_pending_powerup(row["id"], question_id)
+        return pending
 
     def log_score_adjustment(
         self, player_id: str, admin_id: str, amount: int, reason: str
