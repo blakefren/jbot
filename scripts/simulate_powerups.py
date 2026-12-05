@@ -110,7 +110,7 @@ class Strategy:
 
 
 class BenchmarkStrategy(Strategy):
-    def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
         # Simple consistent behavior matching global config
         return [self._create_guess(player_id, game_state)]
 
@@ -133,7 +133,7 @@ class ProceduralStrategy(Strategy):
         # Attack chosen in decide_action, resolved in decide_attack (one instance per player).
         self._attack_type = None
 
-    def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
         events = []
         difficulty = game_state.difficulty
         self._attack_type = None
@@ -194,7 +194,7 @@ class ProceduralStrategy(Strategy):
         events.append(self._create_guess(player_id, game_state))
         return events
 
-    def decide_attack(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+    def decide_attack(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
         if self._attack_type is None:
             return []
         timestamp = self._create_powerup_time(game_state.base_time)
@@ -217,7 +217,7 @@ class ProceduralStrategy(Strategy):
             )
         ]
 
-    def _rest_after_miss(self, events: List[GameEvent]) -> List[GameEvent]:
+    def _rest_after_miss(self, events: list[GameEvent]) -> list[GameEvent]:
         """Add a rest shortly after a wrong guess; players rest when they miss."""
         guess = next((e for e in events if isinstance(e, GuessEvent)), None)
         if guess is not None and guess.guess_text != "answer":
@@ -277,10 +277,10 @@ class AdaptiveStrategy(ProceduralStrategy):
     miss freezes the streak and banks a multiplier instead of resetting.
     """
 
-    def decide_action(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
         return self._rest_after_miss([self._create_guess(player_id, game_state)])
 
-    def decide_attack(self, player_id: str, game_state: "GameState") -> List[GameEvent]:
+    def decide_attack(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
         chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
         if random.random() > chance_map.get(self.aggression, 0.50):
             return []
@@ -349,12 +349,12 @@ class AdaptiveStrategy(ProceduralStrategy):
 class GameState:
     def __init__(
         self,
-        players: Dict[str, Player],
+        players: dict[str, Player],
         base_time: datetime.datetime,
         difficulty: str = "Medium",
         clue_value: int = 100,
         days_left: int = 1,
-        solve_counts: Dict[str, int] = None,
+        solve_counts: dict[str, int] = None,
         days_observed: int = 0,
     ):
         self.players = players
@@ -367,9 +367,9 @@ class GameState:
         self.solve_counts = solve_counts if solve_counts is not None else {}
         self.days_observed = days_observed
         # A player can be the target of one jinx and one steal per day.
-        self.claimed_targets: Dict[str, set] = {"jinx": set(), "steal": set()}
+        self.claimed_targets: dict[str, set] = {"jinx": set(), "steal": set()}
         # When each resting player rested today; resters can't be targeted afterwards.
-        self.rest_times: Dict[str, datetime.datetime] = {}
+        self.rest_times: dict[str, datetime.datetime] = {}
 
     def solve_rate(self, player_id: str) -> float:
         """Share of past days the player solved, smoothed with a prior."""
@@ -379,7 +379,7 @@ class GameState:
 
     def eligible_targets(
         self, attacker_id: str, kind: str, at: datetime.datetime
-    ) -> List[Player]:
+    ) -> list[Player]:
         """Players an attacker could pick at time `at`: not claimed, not yet resting."""
         claimed = self.claimed_targets[kind]
         return [
@@ -580,26 +580,21 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             if isinstance(event, PowerUpEvent) and event.powerup_type == "steal"
         }
 
-        # Update Persistent State
+        # Update Persistent State (DailyGameSimulator already applied any
+        # pending_rest_multiplier to correct guesses during handle_guess).
         for pid, result in daily_results.items():
             p = players[pid]
-
-            # Apply (or expire) pending rest multiplier for non-resting players
-            if p.pending_rest_multiplier > 0.0 and pid not in resting_pids:
-                if result["score_earned"] > 0:
-                    bonus = round(result["score_earned"] * p.pending_rest_multiplier)
-                    result["final_score"] += bonus
-                p.pending_rest_multiplier = 0.0  # Consumed or expired
-
             p.score = result["final_score"]
             p.answer_streak = result["final_streak"]
 
-        # Increment pending multiplier for players who rested today (stacking)
-        for pid in resting_pids:
-            if pid in players:
-                players[pid].pending_rest_multiplier += REDUCER.rest_increment(
-                    rest_fractions[pid]
-                )
+        # Match end_daily_game / clear_stale_rest_multipliers: non-resting players
+        # consume or forfeit yesterday's pending rest multiplier; resting players
+        # stack today's rank-scaled increment.
+        for pid, p in players.items():
+            if pid in resting_pids:
+                p.pending_rest_multiplier += REDUCER.rest_increment(rest_fractions[pid])
+            elif p.pending_rest_multiplier > 0.0:
+                p.pending_rest_multiplier = 0.0
 
         # Record per-day stats for difficulty analysis (sampled every 3rd day)
         if day % sample_every == 0:
@@ -654,7 +649,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         s_obj = player_strategies[p.id]
         strat_name = s_obj.name
 
-        if p.id == "perfect_player":
+        if p.id == "perfect_one":
             strat_name = "Perfect"  # Separate bucket
 
         strat_scores[strat_name].append(p.score)
@@ -670,7 +665,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         s_obj = player_strategies[p.id]
         strat_name = s_obj.name
 
-        if p.id == "perfect_player":
+        if p.id == "perfect_one":
             strat_name = "Perfect"
 
         print(
