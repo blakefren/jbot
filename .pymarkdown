@@ -17,6 +17,9 @@
     "md028": {
       "enabled": false
     },
+    "md033": {
+      "allowed_elements": "img"
+    },
     "md036": {
       "enabled": false
     }
