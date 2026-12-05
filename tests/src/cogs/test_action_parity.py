@@ -12,6 +12,7 @@ from src.cogs.quick_actions import (
     AddAnswerConfirmationView,
     AddAnswerModal,
     AnswerModal,
+    InsureConfirmationView,
     JinxSelectView,
     RefundModal,
     RestConfirmationView,
@@ -165,10 +166,23 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 button = await self._run_answer(True, guess)
                 self.assertEqual(button, slash)
 
-    async def _run_power(self, route: str, action: str, target_answered: bool):
+    async def _run_power(
+        self,
+        route: str,
+        action: str,
+        target_answered: bool = False,
+        actor_answered: bool = False,
+        overnight: bool = False,
+    ):
         db, data_manager, player_manager, game = self._make_stack()
-        if target_answered:
-            game.handle_guess(202, "Target", "4")
+        if overnight:
+            game.daily_q = None
+            game.daily_question_id = None
+        else:
+            if target_answered:
+                game.handle_guess(202, "Target", "4")
+            if actor_answered:
+                game.handle_guess(101, "Attacker", "4")
 
         bot = SimpleNamespace(game=game, send_message=AsyncMock())
         try:
@@ -179,6 +193,8 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 ctx.interaction = MagicMock()
                 if action == "rest":
                     await cog.rest.callback(cog, ctx)
+                elif action == "insure":
+                    await cog.insure.callback(cog, ctx)
                 else:
                     target = SimpleNamespace(id=202)
                     await getattr(cog, action).callback(cog, ctx, target=target)
@@ -199,6 +215,21 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 messages = [
                     (interaction.channel.send.call_args.args[0], True),
                     (interaction.followup.send.call_args.args[0], False),
+                ]
+            elif action == "insure":
+                view = InsureConfirmationView(bot)
+                button = next(
+                    child
+                    for child in view.children
+                    if getattr(child, "custom_id", None) == "insure_confirm"
+                )
+                interaction = self._interaction(101)
+                await button.callback(interaction)
+                messages = [
+                    (
+                        interaction.edit_original_response.call_args.kwargs["content"],
+                        False,
+                    )
                 ]
             else:
                 view_type = JinxSelectView if action == "jinx" else StealSelectView
@@ -225,7 +256,16 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                         )
                     ]
 
-            return messages, self._game_snapshot(data_manager, player_manager, game)
+            pending = tuple(
+                (row["user_id"], row["powerup_type"], row["target_user_id"])
+                for row in data_manager.get_pending_powerups()
+            )
+            snapshot = (
+                self._game_snapshot(data_manager, player_manager, game)
+                if not overnight
+                else pending
+            )
+            return messages, snapshot
         finally:
             db.close()
 
@@ -235,6 +275,23 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
             with self.subTest(action=action, target_answered=target_answered):
                 slash = await self._run_power("slash", action, target_answered)
                 button = await self._run_power("button", action, target_answered)
+                self.assertEqual(button, slash)
+
+    async def test_insure_slash_and_button_outcomes_match(self):
+        for actor_answered, overnight in ((False, False), (True, False), (False, True)):
+            with self.subTest(actor_answered=actor_answered, overnight=overnight):
+                slash = await self._run_power(
+                    "slash",
+                    "insure",
+                    actor_answered=actor_answered,
+                    overnight=overnight,
+                )
+                button = await self._run_power(
+                    "button",
+                    "insure",
+                    actor_answered=actor_answered,
+                    overnight=overnight,
+                )
                 self.assertEqual(button, slash)
 
     async def test_rest_slash_and_button_outcomes_match(self):
