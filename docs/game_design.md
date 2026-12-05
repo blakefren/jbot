@@ -2,7 +2,7 @@
 
 ## Purpose
 
-jbot is a daily group trivia game for a small, recurring community of players — a mashup of Wordle, Jeopardy!, and Squid Game. A question is posted each morning; players have until the evening to answer. The answer is revealed at the end of the day, alongside scores and a leaderboard.
+jbot is a daily group trivia game for a small, recurring community of players — a mashup of Wordle, Jeopardy!, and Mario Kart. A question is posted each morning; players have until the evening to answer. The answer is revealed at the end of the day, alongside scores and a leaderboard.
 
 The game is designed to reward **consistency over any single brilliant performance**. A player who answers correctly every day — even slowly, even after the hint — will outperform an irregular player who occasionally nails it first-try and fast. Streaks are the primary mechanism for this: they accumulate value over time and make every player's daily participation feel meaningful.
 
