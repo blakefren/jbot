@@ -1,8 +1,12 @@
 # jbot agent guide
 
-`jbot` is a Discord bot that posts a daily trivia question, reveals the answer
-in the evening, and scores players' guesses, streaks, and power-ups. It has an
-active player base, so changes should be fair, clear, and low-disruption.
+`jbot` is a Discord daily trivia bot — a mashup of **Wordle** (one shared
+daily question, low time commitment), **Jeopardy!** (trivia with dynamic point
+values for harder questions), and **Mario Kart** (power-ups as a strategic
+side-track with friendly-but-cutthroat competition). It posts a question each
+morning, reveals the answer in the evening, and scores guesses, streaks, and
+power-ups. It has an active player base, so changes should be fair, clear, and
+low-disruption (see `docs/game_design.md` for design principles).
 
 Python 3.14, `discord.py` hybrid commands (`/game`, `/power`, `/admin`),
 SQLite with raw SQL (no ORM), `unittest`, Gemini for generated content.

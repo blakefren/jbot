@@ -1,8 +1,59 @@
 # jbot
 
-A daily bot for group trivia questions and competition.
+**A daily Discord trivia game for friend groups — part Wordle, part Jeopardy!, part Mario Kart.**
 
-![alt text](https://github.com/blakefren/jbot/blob/main/media/icon.png?raw=true)
+<img src="https://github.com/blakefren/jbot/blob/main/media/icon.png?raw=true" alt="jbot icon" width="180">
+
+Every morning, one shared trivia question drops in your Discord channel. You have until evening to crack it, build your streak, and outmaneuver your friends with power-ups before the answer and leaderboard are revealed.
+
+## What Makes It Fun
+
+* **Wordle — Daily shared ritual, low time commitment**: One question a day for the whole server takes a couple of minutes to play. Guesses are private (no spoilers), unlimited, and fuzzy-matched, while public solve announcements, streaks, and end-of-day badges fuel group chat all day.
+* **Jeopardy! — Real trivia with dynamic point values**: Pulls from Jeopardy! clues, quiz-show banks, and AI-generated riddles where harder questions pay out more base points. **Crowd Wisdom** dynamically boosts your score when you solve a tough question most of the group missed, stacking on top of bonuses for accuracy, speed, and beating the daily hint.
+* **Mario Kart — Power-ups as a strategic side-track**: Friendly-but-cutthroat competition layered over the trivia. Spend streak days to **Jinx** a rival and siphon 25% of their daily points, quietly **Insure** yourself against incoming attacks, or **Rest** to freeze your streak, dodge a jinx, and bank a rank-scaled catch-up multiplier for your next solve.
+
+## Daily Loop
+
+1. **Morning**: One trivia question and the current leaderboard drop in the channel.
+2. **All Day**: Players submit private guesses via `/answer` (or the Answer button) and play power-ups in real time as friends start solving.
+3. **Hint Drop**: A reminder reveals the daily hint (AI-generated if the dataset doesn't include one) and closes the before-hint bonus window.
+4. **Evening Reveal**: The answer is revealed, Crowd Wisdom and end-of-day power-up effects settle, and the evening leaderboard posts with daily achievement badges.
+5. **Overnight**: Players can preload combat power-ups for tomorrow's question before it even drops.
+
+## Game Features
+
+### Power-ups
+
+Each player gets one combat power-up per day (`jinx` or `insure`), plus `rest` independently:
+
+* **Jinx** (`/power jinx <player>`): Spend 2 streak days to siphon 25% of another player's non-rest earned points when they answer correctly (refunds 1 streak day at end of day if they don't solve).
+* **Insure** (`/power insure`): Spend 1 streak day to halve an incoming jinx (from 25% to 12.5%), or earn +15 bonus points at end of day if unattacked and correct. Replies are private so rivals can't see who's covered.
+* **Rest** (`/power rest`): Skip today's question while freezing your streak and dodging any incoming jinx. Earn a rank-scaled, jinx-immune score multiplier on your next correct answer — bigger boosts the further down the standings you are.
+
+Combat power-ups (`jinx` and `insure`) can be queued overnight before the daily question is posted; `jinx` can also be used retroactively against players who have already answered.
+
+### Scoring Bonuses
+
+* **Dynamic Base Value**: Harder questions are worth more base points.
+* **Crowd Wisdom**: End-of-day multiplier on earned points when only a subset of active participants solve a hard question.
+* **Answer Streak**: Earn +5 bonus points per consecutive day answered correctly (starting at day 2, uncapped). Streaks are both your main long-term scoring engine and the currency for `/power jinx` and `/power insure`.
+* **First Try**: Tiered bonus points for getting the answer right in fewer tries.
+* **Fastest Answer**: Tiered bonus points for being among the first players to answer correctly.
+* **Before Hint**: Bonus points for answering correctly before the daily hint is revealed.
+
+### Seasons
+
+Monthly seasons reset scores and streaks for a fresh race to the top, awarding permanent trophies (🥇🥈🥉) to the podium while lifetime stats carry over. Seasons can be toggled via `JBOT_ENABLE_SEASONS` in `.env`.
+
+See the [Player Guide](docs/player_guide.md) for full rules and the [Game Design Document](docs/game_design.md) for the design philosophy.
+
+## Commands
+
+* **`/answer`**: Submit a private guess to the daily question.
+* **`/game status`**: Check the current game status, next event time, and active question.
+* **`/game leaderboard`**: View the score leaderboard (season or all-time).
+* **`/game profile`**: View your player stats, accuracy, and trophy history.
+* **`/power`**: Use a power-up (`jinx`, `insure`, `rest`).
 
 ## Setup
 
@@ -102,48 +153,6 @@ Litestream replicates from whichever database was started.
 * **View logs**: `railway logs`
 * **SSH into container**: `railway ssh`
 * Railway auto-deploys on push to `main`.
-
-## Daily format
-
-Every day, one trivia question is messaged to the group in the morning, and the answer
-in the evening. Players must submit their guess and any actions to the game bot before
-the answer is revealed.
-
-There are several settings and game modes that control scoring, player actions, and
-question selection.
-
-## Game Features
-
-### Power-ups
-
-* **Jinx**: Spend 2 streak days to siphon 25% of another player's non-rest earned points when they answer correctly (refunds 1 streak day at end of day if they don't solve).
-  * **Command**: `/power jinx <player>`
-* **Insure**: Spend 1 streak day to halve an incoming jinx (from 25% to 12.5%), or earn +15 bonus points at end of day if unattacked and correct.
-  * **Command**: `/power insure`
-* **Rest**: Skip today's question while freezing your streak. Earn a rank-scaled score multiplier (immune to jinx) on your next correct answer.
-  * **Command**: `/power rest`
-
-Combat power-ups (`jinx` and `insure`) can be queued overnight before the daily question is posted; `jinx` can also be used retroactively against players who have already answered.
-
-### Scoring Bonuses
-
-* **Answer Streak**: Earn +5 bonus points per consecutive day answered correctly (starting at day 2, uncapped). Streaks are a strategic resource — they grow daily scores and pay for `/power jinx` and `/power insure`.
-* **First Try**: Tiered bonus points for getting the answer right in fewer tries.
-* **Fastest Answer**: Tiered bonus points for being among the first players to answer correctly.
-* **Before Hint**: Bonus points for answering correctly before the daily hint is revealed.
-* **Crowd Wisdom**: End-of-day bonus multiplier on earned points when only a subset of active participants solve a hard question.
-
-### Seasons
-
-Monthly seasons reset scores and track standings independently. The top players at the end of each season earn trophies. Seasons can be enabled or disabled via the `JBOT_ENABLE_SEASONS` flag in `.env`.
-
-## Commands
-
-* **`/answer`**: Submit your answer to the daily question.
-* **`/game status`**: Check the current game status, next event time, and active question.
-* **`/game leaderboard`**: View the score leaderboard (season or all-time).
-* **`/game profile`**: View your player stats and history.
-* **`/power`**: Use a power-up (`jinx`, `insure`, `rest`).
 
 ## Database
 
