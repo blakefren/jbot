@@ -116,21 +116,22 @@ question selection.
 
 ### Power-ups
 
-* **Jinx**: Target another player to block their streak bonus for the day. The attacker is silenced until the hint is revealed.
+* **Jinx**: Spend 2 streak days to siphon 25% of another player's non-rest earned points when they answer correctly (refunds 1 streak day at end of day if they don't solve).
   * **Command**: `/power jinx <player>`
-* **Steal**: Target another player to steal their try/speed bonuses. Costs the attacker streak days.
-  * **Command**: `/power steal <player>`
-* **Rest**: Skip today's question while freezing your streak. Earn a score multiplier on your next correct answer.
+* **Insure**: Spend 1 streak day to halve an incoming jinx (from 25% to 12.5%), or earn +15 bonus points at end of day if unattacked and correct.
+  * **Command**: `/power insure`
+* **Rest**: Skip today's question while freezing your streak. Earn a rank-scaled score multiplier (immune to jinx) on your next correct answer.
   * **Command**: `/power rest`
 
-Power-ups can be queued overnight before the daily question is posted. Jinx and steal can also be used retroactively against players who have already answered.
+Combat power-ups (`jinx` and `insure`) can be queued overnight before the daily question is posted; `jinx` can also be used retroactively against players who have already answered.
 
 ### Scoring Bonuses
 
-* **Answer Streak**: Earn bonus points for each consecutive day answered correctly. Streaks are a resource — they feed into the streak bonus and are the cost of using `/power steal`.
-* **First Try**: Bonus points for getting the answer right on your first guess.
-* **Fastest Answer**: Bonus points for being among the first players to answer correctly.
+* **Answer Streak**: Earn +5 bonus points per consecutive day answered correctly (starting at day 2, uncapped). Streaks are a strategic resource — they grow daily scores and pay for `/power jinx` and `/power insure`.
+* **First Try**: Tiered bonus points for getting the answer right in fewer tries.
+* **Fastest Answer**: Tiered bonus points for being among the first players to answer correctly.
 * **Before Hint**: Bonus points for answering correctly before the daily hint is revealed.
+* **Crowd Wisdom**: End-of-day bonus multiplier on earned points when only a subset of active participants solve a hard question.
 
 ### Seasons
 
@@ -142,7 +143,7 @@ Monthly seasons reset scores and track standings independently. The top players 
 * **`/game status`**: Check the current game status, next event time, and active question.
 * **`/game leaderboard`**: View the score leaderboard (season or all-time).
 * **`/game profile`**: View your player stats and history.
-* **`/power`**: Use a power-up (jinx, steal, rest).
+* **`/power`**: Use a power-up (`jinx`, `insure`, `rest`).
 
 ## Database
 

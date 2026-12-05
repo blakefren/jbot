@@ -135,11 +135,13 @@ Field: How to Play
     bonuses also apply.
   • Track your score and streak with /game profile.
 
-Field: Power-Ups (if fight/power track is enabled)
-  • /power rest   — skip today; your streak is frozen and tomorrow's
-                    score gets a multiplier.
-  • /power jinx   — silence a rival until the hint.
-  • /power steal  — spend streak days to claim a rival's bonuses.
+Field: Power-Ups
+  • /power rest   — skip today; your streak is frozen and your next
+                    correct answer earns a rank-scaled multiplier.
+  • /power jinx   — spend 2 streak days to siphon 25% of a rival's score
+                    (get 1 day back if they don't solve).
+  • /power insure — spend 1 streak day to halve an incoming jinx, or
+                    earn +15 pts at end of day if unattacked and correct.
 
 Field: 🔒 Data & Privacy
   By clicking accept, you acknowledge that your guesses and game

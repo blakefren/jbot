@@ -26,7 +26,7 @@ Even with their streak on the line, players make interesting decisions each day:
 
 - *Do I guess before the hint and risk burning tries?*
 - *Do I rest today to protect my streak and bank a multiplier?*
-- *Is today a good day to use my jinx or steal — or should I preload it tonight before the next question?*
+- *Is today a good day to use jinx or insure — or should I preload one tonight before the next question?*
 
 These decisions create engagement beyond the question itself.
 
@@ -44,7 +44,7 @@ Speed and knowledge aren't everything. The fastest, most knowledgeable players a
 
 ### 7. Power-ups have meaningful costs
 
-All three power-ups require the player to give something up. Rest freezes your streak — no increment today. Jinx silences you before the hint. Steal costs streak days, which are also score. This prevents power-ups from being "obviously good" choices and keeps their usage interesting.
+All power-ups require the player to give something up. Rest freezes your streak — no increment today. Jinx and Insure spend streak days directly, which also lowers future daily streak bonuses. This prevents power-ups from being "obviously good" choices and keeps their usage interesting.
 
 ### 8. Attacking players take on risk
 
@@ -90,7 +90,7 @@ Players can use power-ups overnight to preload them for the next day's question.
 
 Scores are built from a base question value plus bonuses. Harder questions are worth more base points. Bonuses stack and reward different kinds of skill and consistency: answering on fewer tries, answering before the hint is revealed, being among the first players to answer correctly that day, and maintaining an answer streak. A skilled, consistent player can earn all of them on a good day.
 
-The streak bonus is the dominant long-term scoring driver. It scales with the player's consecutive-day streak, up to a cap, and is earned on every correct answer once a streak is established. A streak of 0 or 1 earns no streak bonus; the bonus kicks in at 2+ consecutive days.
+The streak bonus is the dominant long-term scoring driver. It scales uncapped (`+5/day`) with the player's consecutive-day streak and is earned on every correct answer once a streak is established. A streak of 0 or 1 earns no streak bonus; the bonus kicks in at 2+ consecutive days.
 
 ---
 
@@ -100,10 +100,10 @@ A streak counts consecutive days with at least one correct answer. Missing a day
 
 Streaks play multiple roles simultaneously:
 
-- **Scoring multiplier**: The streak bonus adds points every day.
-- **Steal fuel**: Steal costs streak days. A bigger streak means more purchasing power.
-- **Attack surface**: A large total score makes a player an attractive jinx target (25% siphon); a high streak count makes them an attractive steal target (streak days are the cost, and targets with big bonuses return more value).
-- **Rest protection**: Players can freeze their streak for a day to avoid a reset.
+- **Scoring multiplier**: The uncapped streak bonus adds points every day.
+- **Power-up currency**: Jinx (2 days) and Insure (1 day) — as well as legacy Steal — spend streak days directly.
+- **Attack surface**: High-scoring and long-streak players earn larger daily totals, making them lucrative jinx targets (25% siphon of non-rest earned score).
+- **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, jinx-immune multiplier on their next solve.
 
 This multi-role tension is intentional: growing a streak is good, but large streaks also invite attacks and create pressure around days a player isn't confident about.
 
@@ -119,26 +119,26 @@ See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specifica
 
 Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your next correct answer, then reset. Today's answer is privately revealed to you.
 
-Rest also acts as a **shield**: any pending incoming jinx or steal against you is cancelled when you rest. The attacker's costs are not refunded.
+Rest also acts as a **shield**: any pending incoming jinx or steal against you is cancelled when you rest. Legacy steal's streak cost is forfeit; a whiffed jinx refunds `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at end of day unless the attacker's own streak resets.
 
-Design intent: Rest gives players control over their streak and provides a strategic option to bank multipliers for high-value questions.
+Design intent: Rest gives players control over their streak and provides a strategic option to bank jinx-immune multipliers for high-value questions.
 
 ### 🥶 Jinx
 
 Pay streak days to siphon a fraction of the target's earned points when they answer correctly.
 
-The attacker pays `JBOT_JINX_STREAK_COST` (default 2) streak days up front and is not silenced or otherwise restricted. They siphon `JBOT_JINX_SHARE_RATIO` (default 25%) of the target's earned points (excluding the rest-multiplier bonus) — regardless of whether the attacker has answered yet. If the target does not solve the question (miss or rest), `JBOT_JINX_WHIFF_REFUND` (default 1) streak day is refunded at end of day.
+The attacker pays `JBOT_JINX_STREAK_COST` (default 2) streak days up front and is not silenced or otherwise restricted. They siphon `JBOT_JINX_SHARE_RATIO` (default 25%) of the target's earned points (excluding the rest-multiplier bonus) — regardless of whether the attacker has answered yet (if the attacker already answered, their earned streak bonus for today is recalculated downward). If the target does not solve the question (miss or rest), `JBOT_JINX_WHIFF_REFUND` (default 1) streak day is refunded at end of day.
 
 ### 🛡️ Insure
 
 Pay `JBOT_INSURE_STREAK_COST` (default 1) streak day for protection that settles on the day's outcome:
 
 - **If jinxed** (insure must come first), the jinx share is reduced by `JBOT_INSURE_JINX_MITIGATION` (default 50%, i.e. 25% → 12.5%).
-- **If never jinxed** and the player solves the question, they receive a flat `JBOT_INSURE_UNATTACKED_BONUS` (default 15) points at end of day. No bonus on a miss or rest.
+- **If never jinxed** and the player solves the question, they receive a flat `JBOT_INSURE_UNATTACKED_BONUS` (default 15) points at end of day before Crowd Wisdom runs (so Crowd Wisdom multiplies it). No bonus on a miss or rest.
 
-Buying insurance after being jinxed is rejected ("insurance fraud"), which raises the stakes for both attackers and defenders. Insure replies are private, so attackers can't see who is covered. It can also be preloaded overnight.
+Buying insurance after being jinxed is rejected ("insurance fraud"), and resting players cannot buy insurance (`rest -> insure` is blocked). Insure replies are private, so attackers can't see who is covered. It can also be preloaded overnight.
 
-### 💰 Steal
+### 💰 Steal *(hidden pending removal)*
 
 Pay streak days to receive the target's non-streak bonuses (try bonus, before-hint, fastest-answer bonuses, rest multiplier bonus).
 

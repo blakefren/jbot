@@ -11,7 +11,7 @@ This document defines the **expected** behavior for every interaction path. Use 
 ## Architecture
 
 ```text
-Discord Command (/power jinx, /power steal, /power rest)
+Discord Command (/power jinx, /power insure, /power rest)
          │
          ▼
 ┌────────────────────┐
@@ -76,8 +76,10 @@ attacker_user_id TEXT
 | `jinx_preload` | Overnight jinx before question goes live |
 | `insure` | Daytime insure (including after the player has answered) |
 | `insure_preload` | Overnight insure before question goes live |
-| `steal` | Daytime steal (all timing variants) |
-| `steal_preload` | Overnight steal before question goes live |
+| `insure_bonus` | End-of-day unattacked insurance payout marker (idempotency; skipped in replay) |
+| `crowd_wisdom` | End-of-day Crowd Wisdom payout marker (idempotency; skipped in replay) |
+| `steal` | Daytime steal (all timing variants; hidden pending removal) |
+| `steal_preload` | Overnight steal before question goes live (hidden pending removal) |
 
 ---
 
@@ -85,7 +87,7 @@ attacker_user_id TEXT
 
 These apply to all three power-ups unless a path explicitly overrides them.
 
-1. **Combat power-ups are mutually exclusive**: A player can use only one combat power-up (jinx or insure; steal is hidden) per day. Rest is independent and can be used alongside a combat power-up. Insurance can't be bought once the player has been jinxed that day ("insurance fraud"); a jinx may still land on an already-insured player, which halves its share (`JBOT_INSURE_JINX_MITIGATION`). An unattacked, insured solver earns `JBOT_INSURE_UNATTACKED_BONUS` at end of day.
+1. **Combat power-ups are mutually exclusive**: A player can use only one combat power-up (jinx or insure; steal is hidden) per day. Rest is independent and can be used alongside a combat power-up, except that a player who is already resting cannot buy insurance (`rest -> insure` has no possible benefit and is blocked). Insurance can't be bought once the player has been jinxed that day ("insurance fraud", even if they later rested away the jinx); a jinx may still land on an already-insured player, which halves its share (`JBOT_INSURE_JINX_MITIGATION`). An unattacked, insured solver earns `JBOT_INSURE_UNATTACKED_BONUS` at end of day before Crowd Wisdom is calculated (so Crowd Wisdom multiplies it).
 2. **No self-targeting**: Jinx and steal require a different player as the target.
 3. **One attack type per target**: A player cannot be jinxed twice in one day; cannot be stolen from twice in one day.
 4. **Target must be a registered player**.
@@ -100,31 +102,29 @@ These apply to all three power-ups unless a path explicitly overrides them.
 
 These principles govern how power-up costs and effects are structured. Use them to evaluate proposed changes and resolve ambiguity in edge cases.
 
-### 1. Attacker timing symmetry (Early ≡ Late)
+### 1. Attacker and defender timing symmetry (Early ≡ Late)
 
-An attacker's net cost and gain must be identical whether they use a power-up before or after answering their own question. The implementation differs — early attackers are blocked from earning certain bonuses; late attackers have already-earned bonuses stripped — but the net result must be the same. This ensures there is no strategically optimal window for an attacker to act.
+A player's net streak cost and score must be identical whether they use a streak-cost power-up (`jinx`, `insure`, or legacy `steal`) before or after answering their own question. An early user deducts streak days before answering, so their subsequent streak bonus is naturally lower; a late user (already answered today) has their already-earned streak bonus recalculated downward immediately. This ensures there is no purely mechanical advantage to waiting until after solving to spend streak days.
 
-### 2. Forward is cheaper than Retroactive (risk vs. guarantee)
+### 2. Risk vs. guarantee
 
-Forward power-ups (target hasn't answered) carry risk: the target might not answer, might rest, or might earn no bonuses. This risk is rewarded with lower cost and/or higher potential return. Retroactive power-ups (target already answered) eliminate that risk, so they cost more and/or yield proportionally less.
+Forward power-ups (target hasn't answered) carry risk: the target might not answer or might rest.
 
 | | Forward | Retroactive |
 |---|---|---|
-| **JINX** | 25% of target's `score_earned` transferred when target answers | 25% of target's `score_earned` transferred immediately (no ratio difference — only timing) |
-| **STEAL** | Lower streak cost (`JBOT_STEAL_STREAK_COST`, default 3) | Higher streak cost (`JBOT_RETRO_STEAL_STREAK_COST`, default 5) |
+| **JINX** | Costs `JBOT_JINX_STREAK_COST` (default 2) streak days; transfers 25% of target's non-rest earned score when target answers; refunds `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at EOD if target never solves | Costs `JBOT_JINX_STREAK_COST` (default 2) streak days; transfers 25% of target's non-rest earned score immediately |
+| **STEAL** *(hidden pending removal)* | Lower streak cost (`JBOT_STEAL_STREAK_COST`, default 3) | Higher streak cost (`JBOT_RETRO_STEAL_STREAK_COST`, default 5) |
 
 ### 3. Streak as a strategic resource
 
 Streaks serve multiple roles simultaneously — and the tension between those roles is the core meta-game driver:
 
-- **Scoring**: The streak bonus rewards consistent daily play.
-- **Steal fuel**: Stealing requires streak days as payment. A larger streak means more purchasing power for high-value steals.
-- **Attack surface**: A large total score makes a player an attractive jinx target; a high streak count makes them an attractive steal target.
-- **Rest gives control**: Players can freeze their streak to avoid a reset on days they don't know the answer, trading today's score for a future multiplier.
+- **Scoring**: The uncapped streak bonus (`+5/day` starting at day 2) rewards consistent daily play.
+- **Combat currency**: Both **Jinx** (offense, 2 days) and **Insure** (defense/hedge, 1 day) — as well as legacy **Steal** — spend streak days directly.
+- **Attack surface**: High-scoring and long-streak players earn big daily totals, making them lucrative jinx targets (since streak bonuses ARE jinx-eligible, while rest bonuses are immune).
+- **Rest gives control**: Players can freeze their streak to avoid a reset on days they don't know the answer, trading today's score for a rank-scaled, jinx-immune multiplier on their next solve.
 
-The system is designed so that players *must* build and maintain a streak to be competitive — but are naturally incentivized to manage it carefully, not let it grow without bound. Rest is the pressure-release valve that gives players agency over this tradeoff.
-
-> These principles apply to the two **offensive** power-ups (Jinx and Steal). REST has no early/late dimension and is not subject to Principles 1 or 2.
+The system is designed so that players *must* build and maintain a streak to be competitive — while constantly weighing whether to compound their streak or spend streak days on offense (`jinx`) and defense (`insure`).
 
 ---
 
@@ -145,22 +145,19 @@ The four combinations — **early-forward**, **early-retroactive**, **late-forwa
 
 ## Overnight Pre-loads and Hydration
 
-Players can invoke `/power jinx` or `/power steal` **overnight** (when no question is active). The activation is stored immediately, but the effects are not applied until the morning question begins.
+Players can invoke `/power jinx` or `/power insure` **overnight** (when no question is active). The activation is stored immediately, and streak payment is deferred until the morning question begins.
 
 **At command time (overnight)**:
 
-- The power-up is logged to `powerup_usage` with `question_id = NULL`.
-- The attacker's power-up slot is consumed for the next day.
-- For steal: the streak cost is **not** deducted yet.
+- Eligibility is validated against both in-memory state and persisted `question_id IS NULL` rows (required streak days, one queued power-up per player, no duplicate jinx on the same target, no retaliation, no insurance fraud).
+- The power-up is logged to `powerup_usage` (`jinx_preload` or `insure_preload`) with `question_id = NULL`.
+- The streak cost is **not** deducted yet.
 
 **At morning hydration** (before the question is announced):
 
-- All overnight rows are promoted to the new `question_id`.
-- Jinx and steal are activated against fresh daily state exactly as they would be in the **early-forward** daytime path.
-
-After hydration, the day proceeds identically to any other early-forward jinx or steal. There is no special overnight resolution logic.
-
-> The only distinction of an overnight pre-load versus placing the same power-up first thing in the morning is that the slot and the target are locked in before the question is revealed.
+- Pending preload rows are re-validated in insertion order against current player streaks and state (protecting against overnight streak resets such as monthly season rollovers or conflicting rows).
+- Valid rows are promoted to the new `question_id`, assigned a deterministic `event_sequence`, applied to `daily_state` as early-forward transitions, and have their streak costs deducted immediately.
+- Invalid or conflicting preload rows (for example `streak < cost` after a season rollover, retaliation conflict, or insurance fraud) are logged and deleted so morning question setup never aborts and rejected rows never appear on leaderboard badges or replay.
 
 ---
 
@@ -182,23 +179,24 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 2. The **pending rest multiplier** is incremented by a rank-scaled amount: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in `(rank - 1) / (players - 1)`. Equal values disable scaling. Rank is sampled at rest time from season scores (seasons enabled with an active season) or all-time scores (28-day-active players, as for roles); ties share the better rank. Multiple rests stack additively, e.g. two rests from last place = +1.0.
 3. The accumulated multiplier is applied to the player's next correct answer: `round(points × pending_multiplier)`.
 4. Once applied, the multiplier resets to 0.0.
-5. Any **incoming jinx** is cancelled, with a public announcement. The jinxer's costs remain paid — if early, they stay silenced until the hint; if late, any bonuses already stripped as the jinx cost are not refunded.
+5. Any **incoming jinx** is cancelled, with a public announcement. The jinxer's upfront streak cost stays spent during the day, and because the target did not solve today's question, the jinxer receives `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at end-of-day settlement (unless the jinxer's own streak resets).
 6. Any **incoming steal** is cancelled, with a public announcement. The thief's streak cost is **not refunded** — it was paid when the steal was initiated (or at morning hydration) and is forfeit.
 7. A private message reveals today's answer to the resting player.
-8. **Rest is independent from combat power-ups**: A player can rest AND use jinx or insure on the same day.
+8. **Rest vs. combat power-ups**: A player can rest AND use `jinx` in either order, or buy `insure` first and later decide to `rest` (forfeiting the insurance bonus). Once a player is already resting, buying `insure` is blocked so they cannot accidentally burn a streak day for no possible effect.
 
 ### Expected Behavior
 
 | Scenario | Expected Result |
 |---|---|
 | Rest with no incoming attacks | Streak frozen, multiplier incremented by 0.1 (1st) to 0.5 (last) by rank, answer revealed privately |
-| Rest with incoming jinx | Jinx cancelled (public announcement), jinxer still pays their cost (silenced if early; bonuses forfeited if late) |
+| Rest with incoming jinx | Jinx cancelled (public announcement); attacker receives `JBOT_JINX_WHIFF_REFUND` at end of day unless attacker's streak resets |
 | Rest with incoming steal | Steal cancelled (public announcement), thief's streak cost is forfeit |
 | Player tries to rest after answering | Blocked — already answered today |
 | Player tries to rest twice in one day | Blocked — already resting today |
 | Player rests 2 days in a row | Increments add: e.g. last place twice = 1.0, next answer gets ×2.0 (1.0 + 1.0) |
-| Player rests, then uses jinx | Allowed — rest is independent from attack powerups |
-| Player uses steal, then rests | Allowed — rest is independent from attack powerups |
+| Player rests, then uses jinx | Allowed — rest is independent from offensive powerups |
+| Player insures, then rests | Allowed — streak stays frozen (minus 1 day paid for insure), no EOD insurance bonus |
+| Player rests, then tries to insure | Blocked — resting players cannot be jinxed or solve for the insurance bonus |
 
 ---
 
@@ -206,56 +204,93 @@ Skip today's question. Freeze your streak (no reset). Stack multipliers for your
 
 ### Purpose
 
-Silence **yourself** (the attacker) until the hint is sent. Parasitically siphon a fraction of the target's total score when they answer correctly. Each wrong guess the target makes deducts a penalty from the attacker.
+Spend `JBOT_JINX_STREAK_COST` (default 2) streak days to parasitically siphon a fraction of the target's non-rest earned score when they answer correctly. You are **not** silenced and take **no** penalty when the target guesses wrong.
 
 ### When Available
 
-- Attacker has not used a power-up today.
-- Target has not already been jinxed today.
+- Attacker has not used a combat power-up (`jinx` or `insure`) today (or queued one overnight).
+- Attacker has at least `JBOT_JINX_STREAK_COST` streak days.
+- Target has not already been jinxed today (or queued for jinx overnight).
 - Target is not resting today.
+- Target has not already attacked the attacker today (no retaliation).
 - Target and attacker are different players.
 
-### Attacker Silence
+### Streak Cost & Whiff Refund
 
-Once jinx is activated, the attacker **cannot answer** until the hint has been sent. After the hint, they may answer normally.
+- Activating daytime `jinx` immediately deducts `JBOT_JINX_STREAK_COST` (default 2) streak days from the attacker (for `jinx_preload`, deducted at morning hydration).
+- If the target does **not** solve today's question (either misses or rests), the attacker receives `JBOT_JINX_WHIFF_REFUND` (default 1) streak day back during `end_daily_game()`, unless the attacker's own streak reset at end of day.
+- Because the whiff refund is settled at end of day alongside streak resets, it never alters today's already-scored streak bonus — it applies starting tomorrow.
 
-### Score Share
+### Score Share, Rest Immunity, & Insurance Mitigation
 
-When the target answers correctly, `JBOT_JINX_SHARE_RATIO` (default 25%) of the target's total `score_earned` is transferred to the attacker. The same ratio applies for both forward and retroactive jinx — the only difference is *when* the transfer happens (at target answer vs. immediately).
+When the target answers correctly (or immediately for a retroactive jinx):
 
-### Wrong-Guess Penalty
-
-Each incorrect guess by the jinxed target deducts `JBOT_JINX_WRONG_GUESS_PENALTY` (default 5) points from the **attacker's** score. This penalty fires publicly so all players can see the effect. It creates risk for attackers who target unreliable guessers — if the target guesses wrong many times, the attacker's score suffers before any share is received.
+- Eligible points = `target.score_earned - target.score_stolen - target.bonuses.get("rest", 0)`.
+  - Streak, try, fastest, and before-hint bonuses ARE jinx-eligible.
+  - Points stolen from other players and **rest-multiplier bonus points** are **immune** to jinx.
+- Uninsured target share: `int(eligible * JBOT_JINX_SHARE_RATIO)` (default `25%`, truncated down).
+- Insured target share: `int(eligible * JBOT_JINX_SHARE_RATIO * (1 - JBOT_INSURE_JINX_MITIGATION))` (default `12.5%`, truncated down).
 
 ### Behavior by Timing
 
-The outcome depends on whether the **attacker** (Early vs. Late) and the **target** (Forward vs. Retroactive) have answered. See the [Terminology](#terminology) section.
-
 | | **Forward** (target not yet answered) | **Retroactive** (target already answered) |
 |---|---|---|
-| **Early** (attacker not yet answered) | Attacker silenced. Each target wrong guess deducts penalty from attacker. When target answers correctly, 25% of target's `score_earned` transferred to attacker. | Attacker silenced. 25% of target's `score_earned` transferred immediately. Wrong-guess penalties for all the target's previous incorrect guesses deducted immediately from attacker. |
-| **Late** (attacker already answered) | Attacker's `before_hint` + all fastest bonuses stripped as cost. Each target wrong guess deducts penalty from attacker. 25% of target's `score_earned` transferred when target answers correctly. | Attacker's `before_hint` + all fastest bonuses stripped. 25% of target's `score_earned` transferred immediately. Wrong-guess penalties for all the target's previous incorrect guesses deducted immediately from attacker. |
-
-> **Late cost**: If the attacker earned none of those bonuses, the cost is 0 but the jinx still applies. The attacker is still silenced, but since they've already answered, it has no practical effect.
-
-> **On timing symmetry**: Jinx enforces early ≡ late symmetry by mechanism rather than identical outcome. An early attacker is *prevented* from earning `before_hint` and fastest bonuses while jinxing (via silence); a late attacker has those bonuses *stripped*. In both cases the attacker cannot keep those bonuses while jinxing. See [Principle 1](#1-attacker-timing-symmetry-early--late).
-
-> **Overnight pre-load**: Resolved at morning hydration as early-forward. See [Overnight Pre-loads and Hydration](#overnight-pre-loads-and-hydration).
+| **Early** (attacker not yet answered) | `JBOT_JINX_STREAK_COST` deducted immediately (lowering attacker's streak bonus when they later answer). Ephemeral confirmation. Share transfers publicly when target solves. | `JBOT_JINX_STREAK_COST` deducted immediately. Share transfers immediately with a public announcement. |
+| **Late** (attacker already answered) | `JBOT_JINX_STREAK_COST` deducted immediately; attacker's earned streak bonus for today is recalculated downward to match the reduced streak. Ephemeral confirmation. Share transfers publicly when target solves. | `JBOT_JINX_STREAK_COST` deducted immediately; attacker's earned streak bonus recalculated downward. Share transfers immediately with a public announcement. |
 
 ### Expected Behavior
 
 | Scenario | Expected Result |
 |---|---|
-| Target never answers | Attacker was silenced / bonuses stripped; no share transferred |
-| Target answers but earns 0 points | Jinx is not blocked — proceeds normally but transfers 0 pts |
-| Target rests after being jinxed | Jinx cancelled; no transfer occurs; attacker's silence is **not** lifted |
+| Attacker streak `< JBOT_JINX_STREAK_COST` | Blocked — insufficient streak days |
+| Target never answers (attacker solved or rested) | Attacker receives `+1` (`JBOT_JINX_WHIFF_REFUND`) streak day at end of day |
+| Target never answers and attacker also missed (no grace) | Attacker's streak resets to 0; no whiff refund |
+| Target rests after being jinxed | Jinx cancelled publicly; attacker receives `+1` whiff refund at end of day (unless attacker's streak resets) |
+| Target has a rest-wakeup bonus | Jinx siphons 25% of base + non-rest bonuses; rest bonus stays 100% with target |
+| Target is insured | Jinx siphons 12.5% instead of 25% |
 | Second jinx attempt on same target | Blocked — target already jinxed |
-
-> **Wrong-guess penalty floor**: There is no score floor. If the attacker has earned fewer points than the total penalties, their score can go negative.
+| Target tries to jinx attacker back | Blocked — retaliation not allowed |
 
 ---
 
-## STEAL
+## INSURE
+
+### Purpose
+
+Spend `JBOT_INSURE_STREAK_COST` (default 1) streak day to hedge against incoming jinxes: halve any jinx that lands on you today, or collect a flat bonus at end of day if nobody jinxes you and you solve the question.
+
+### When Available
+
+- Player has not used a combat power-up (`jinx` or `insure`) today (or queued one overnight).
+- Player has at least `JBOT_INSURE_STREAK_COST` streak day(s).
+- Player has **not** already been attacked today (`state.attacked_by` is empty, and no pending `jinx_preload` targets them overnight) — buying insurance after being targeted is rejected as **insurance fraud**.
+- Player is **not** resting today (`rest -> insure` is blocked).
+
+### Effects & Settlement Order
+
+1. **Private activation**: Replies are always ephemeral so attackers cannot see who is insured until a jinx resolves or the evening leaderboard posts `🛡️` badges.
+2. **Streak cost & late-day symmetry**: Deducts `JBOT_INSURE_STREAK_COST` (default 1) streak day immediately (or at morning hydration for `insure_preload`). If the player has already answered today, their earned streak bonus is recalculated downward immediately.
+3. **If jinxed (`insure -> jinx`)**: Reduces the attacker's siphon ratio by `JBOT_INSURE_JINX_MITIGATION` (default `0.5`, cutting `25%` to `12.5%`). No end-of-day flat bonus is paid.
+4. **If never attacked (`not state.attacked_by`) and correct (`state.is_correct`)**: Credits a flat `+JBOT_INSURE_UNATTACKED_BONUS` (default `+15` pts) at end of day **before** Crowd Wisdom runs, so:
+   - Crowd Wisdom multiplies `(daytime score_earned + 15)`, and
+   - Evening roles (`RolesGameMode`) and the 8 PM evening leaderboard include both the `+15` payout and any Crowd Wisdom amplification.
+   - An `"insure_bonus"` marker row is written to `powerup_usage` so evening settlement and `end_daily_game()` remain idempotent.
+5. **If missed or rested**: No end-of-day bonus is paid.
+
+### Expected Behavior
+
+| Scenario | Expected Result |
+|---|---|
+| Insure -> solve -> never attacked (all players solved) | `+15` pts credited before evening roles/leaderboard |
+| Insure -> solve -> never attacked (sole solver of 2 active, +100% CW) | `+15` pts added to `score_earned`, then Crowd Wisdom doubles `(daytime + 15)` |
+| Insure -> jinxed -> solve | Jinx takes 12.5% instead of 25%; no `+15` EOD bonus |
+| Jinxed -> try to insure (even after resting) | Blocked — `INSURANCE_FRAUD_MESSAGE` |
+| Rest -> try to insure | Blocked — `RESTING_INSURE_MESSAGE` |
+| Insure -> rest | Allowed — 1 streak day spent, streak frozen, no `+15` EOD bonus |
+
+---
+
+## STEAL *(hidden pending removal)*
 
 ### Purpose
 
@@ -297,7 +332,7 @@ The outcome depends on whether the **attacker** (Early vs. Late) and the **targe
 
 > **Late additional effect**: Because the thief already answered and earned a streak bonus, reducing their streak may retroactively lower that bonus (e.g. if cost is 5d but player has 7d streak and earned the max +25 bonus, they will drop to 2d streak and +10 bonus). Their total score may decrease even before any bonuses are transferred.
 
-> **Design principle — attacker timing symmetry**: "Streak cost" intentionally includes both the streak days lost and any resulting streak bonus reduction. An early steal deducts streak before the thief answers, so the bonus is naturally lower; a late steal deducts after, so the bonus is corrected down. The net cost is the same either way — consistent with the [attacker timing symmetry](#1-attacker-timing-symmetry-early--late) principle.
+> **Design principle — attacker timing symmetry**: "Streak cost" intentionally includes both the streak days lost and any resulting streak bonus reduction. An early steal deducts streak before the thief answers, so the bonus is naturally lower; a late steal deducts after, so the bonus is corrected down. The net cost is the same either way — consistent with the [attacker and defender timing symmetry](#1-attacker-and-defender-timing-symmetry-early--late) principle.
 
 > **Overnight pre-load**: Resolved at morning hydration as early-forward. See [Overnight Pre-loads and Hydration](#overnight-pre-loads-and-hydration).
 
@@ -322,23 +357,20 @@ Here we explicitly define some more complex interactions for multiple power-ups 
 
 | Situation | Outcome | Order |
 |---|---|---|
-| Jinxed or stolen-from player rests | Attack cancelled and cost forfeit/maintained; player gets rest multiplier | jinx/steal -> rest (whiffs jinx/steal) |
+| Jinxed player rests | Jinx cancelled publicly; target gets rest multiplier; attacker gets `+1` whiff refund at EOD (unless attacker's streak resets) | jinx -> rest (whiffs jinx) |
+| Stolen-from player rests *(legacy)* | Steal cancelled; thief's streak cost forfeit; target gets rest multiplier | steal -> rest (whiffs steal) |
 | Rested player targeted by jinx or steal | Attempt blocked — no actions taken or costs paid | rest -> jinx/steal (blocked) |
+| Rested player tries to insure | Attempt blocked — resting players cannot be jinxed or earn the EOD bonus | rest -> insure (blocked) |
+| Insured player rests | Allowed — 1 streak day remains paid, streak frozen, no `+15` EOD bonus | insure -> rest |
+| Insured player is jinxed | Allowed — jinx share halved from 25% to 12.5%; no `+15` EOD bonus | insure -> jinx |
+| Jinxed player tries to insure | Blocked — insurance fraud (even if player rested after being jinxed) | jinx -> insure (blocked) |
 | Players A and B both try to jinx target C | Second attempt blocked — C already jinxed | A jinx C -> B jinx C (blocked) |
 | Players A and B both try to steal from target C | Second attempt blocked — steal already attempted on C | A steals from C -> B steal from C (blocked) |
-| Player A jinxes B, then rests | Allowed — rest is independent. A stays silenced, rest multiplier stacks for tomorrow | A jinx B -> A rest |
-| Player A rests, then jinxes B | Allowed — rest is independent. A silenced after rest, rest multiplier stacks for tomorrow | A rest -> A jinx B |
+| Player A jinxes B, then rests | Allowed — rest is independent; A paid 2 streak days, rest multiplier stacks for tomorrow | A jinx B -> A rest |
+| Player A rests, then jinxes B | Allowed — rest is independent; A pays 2 streak days, rest multiplier stacks for tomorrow | A rest -> A jinx B |
 | Player A steals from B, then rests | Allowed — rest is independent. A paid streak cost, rest multiplier stacks for tomorrow | A steal B -> A rest |
 | Player A rests, then steals from B | Allowed — rest is independent. A pays streak cost after rest, rest multiplier stacks for tomorrow | A rest -> A steal B |
-| Player A jinxes B while Player C steals from B | Both attacks coexist. **Jinx resolves before steal** (code order in `on_guess`). A siphons 25% of B's `score_earned` at the time of resolution; C then receives B's non-streak bonuses from the `bonuses` dict (independent of jinx). Order matters for jinx amount: if steal fired first and reduced `score_earned`, jinx would take 25% of the smaller value. Current code ensures jinx always fires first. | Any order of activation; jinx resolves before steal at B's correct answer |
-| Player A forward steals from B, who early jinxes C | B paid jinx silence cost, A only gets remaining bonuses | A steal from B -> B jinxes C -> B answer |
-| Player A forward steals from B, who late jinxes C | A took B's bonuses, so B pays no jinx-late bonus costs | A steals from B -> B answer -> B jinxes C |
-| Player A retro steals from B, who early jinxes C | A takes relevant/remaining bonuses from B (depends on B correctness, speed, etc.) | B jinxes C -> B answers -> A steals from B |
-| Player A retro steals from B, who late jinxes C | A takes relevant/remaining bonuses from B (remaining depend on B correctness, speed, etc.), but won't get jinx-late cost bonuses from B | B answers -> B jinxes C -> A steals from B |
-| Player A forward jinxes B, who early steals from C | B paid streak cost for steal; A gets 25% of B's score_earned when B answers | A jinx B -> B steal from C -> B answer |
-| Player A forward jinxes B, who late steals from C | A gets 25% of B's score_earned when B answers; B streak cost deducted at steal time | A jinx B -> B answer -> B steal from C |
-| Player A retro jinxes B, who early steals from C | B pays streak cost at steal time; A takes 25% of B's score_earned immediately at jinx time | B steal from C -> B answer -> A jinx B |
-| Player A retro jinxes B, who late steals from C | B gets score at answer; streak may be revised down at steal; A takes 25% of B's score_earned immediately at jinx time | B answer -> B steal from C -> A jinx B |
+| Player A jinxes B while Player C steals from B *(legacy)* | Both attacks coexist. **Jinx resolves before steal** (code order in `on_guess`). A siphons 25% of B's non-rest `score_earned` at resolution; C then receives B's non-streak bonuses. | Any order of activation; jinx resolves before steal at B's correct answer |
 
 ---
 
@@ -360,19 +392,14 @@ answer changes via `/admin add_answer`) recalculate scores accurately.
 | `powerup_type` DB value | Behavior |
 |---|---|
 | `rest` | Rest applied; pending attacks cancelled |
-| `jinx` | Jinx applied (forward or retroactive based on target state at replay time) |
-| `jinx_preload` | Preload jinx applied — sets flags only, no retroactive transfer check |
-| `jinx_late` | Late-day cost stripped, then jinx applied |
-| `steal`, `steal_preload` | Steal applied using snapshotted initial streak |
-| `rest_wakeup` | Skipped — already applied to the DB at live time |
+| `jinx`, `jinx_late`, `jinx_preload` | Streak cost charged (with late-day streak bonus recalculation if already correct); jinx applied (forward or retroactive based on target state at replay time) |
+| `insure`, `insure_preload` | Rejected if `is_resting` or `attacked_by`; otherwise streak cost charged (with late-day streak bonus recalculation if already correct) and `is_insured = True` |
+| `steal`, `steal_preload` | Legacy steal applied using snapshotted initial streak |
+| `rest_wakeup`, `crowd_wisdom`, `insure_bonus` | Skipped — derived markers recomputed during `handle_guess` / `end_of_day` |
 
 ### Streak Deduction Replay
 
-Because steal streak costs are persisted to the DB at live time, the simulator avoids double-deducting by tracking the cost in state and applying it only to bonus calculations during replay, not to the DB snapshot.
-
-### No `steal_late` type
-
-Unlike `jinx_late`, there is no separate `steal_late` DB type. The late-day streak bonus recalculation for steal is inferred at replay time from whether `thief_state.is_correct` is true when `apply_steal` is dispatched — exactly as it is in live play. `jinx_late` requires a distinct type because the simulator must strip the attacker's bonuses as a cost *before* applying the jinx; steal has no analogous pre-application cost step.
+Because `jinx`, `insure`, and legacy `steal` streak costs are persisted to the DB at live time, the simulator avoids double-deducting by replaying from the pre-hydration daily snapshot (`daily_player_snapshots`) and tracking streak adjustments via `streak_delta`.
 
 ---
 
@@ -380,25 +407,29 @@ Unlike `jinx_late`, there is no separate `steal_late` DB type. The late-day stre
 
 | Key | Default | Effect |
 |---|---|---|
+| `JBOT_BONUS_STREAK_PER_DAY` | `5` | Points earned per streak day (starting at day 2) |
+| `JBOT_BONUS_STREAK_CAP` | `999` | Maximum daily streak bonus (effectively uncapped) |
 | `JBOT_REST_MULTIPLIER` | `0.1` | Multiplier a rest adds for the 1st-ranked player (applied on the next correct answer) |
 | `JBOT_REST_MULTIPLIER_BOTTOM` | `0.5` | Multiplier a rest adds for the last-ranked player; falls back to `JBOT_REST_MULTIPLIER` (no scaling) if unset |
-| `JBOT_STEAL_STREAK_COST` | `3` | Streak days deducted for a forward steal |
-| `JBOT_RETRO_STEAL_STREAK_COST` | `5` | Streak days deducted for a retroactive steal |
-| `JBOT_JINX_SHARE_RATIO` | `0.25` | Fraction of target's total `score_earned` siphoned by jinx |
-| `JBOT_JINX_WRONG_GUESS_PENALTY` | `5` | Points deducted from the attacker per wrong guess made by a jinxed target |
+| `JBOT_JINX_SHARE_RATIO` | `0.25` | Fraction of target's non-rest earned points siphoned by jinx |
+| `JBOT_JINX_STREAK_COST` | `2` | Streak days deducted to activate jinx |
+| `JBOT_JINX_WHIFF_REFUND` | `1` | Streak days refunded at end of day if the jinxed target did not solve |
+| `JBOT_INSURE_STREAK_COST` | `1` | Streak days deducted to activate insure |
+| `JBOT_INSURE_JINX_MITIGATION` | `0.5` | Fractional reduction applied to jinx share on an insured target (`0.5` = `25% -> 12.5%`) |
+| `JBOT_INSURE_UNATTACKED_BONUS` | `15` | End-of-day bonus for an unattacked insured solver (credited before Crowd Wisdom) |
+| `JBOT_STEAL_STREAK_COST` | `3` | *(Legacy / hidden)* Streak days deducted for a forward steal |
+| `JBOT_RETRO_STEAL_STREAK_COST` | `5` | *(Legacy / hidden)* Streak days deducted for a retroactive steal |
 
 ---
 
 ## Code Review Checklist
 
-- [ ] Does every activation path write a row to `powerup_usage`?
-- [ ] Does overnight pre-load defer streak deduction to morning hydration?
+- [x] Does every activation path write a row to `powerup_usage`?
+- [x] Does overnight pre-load defer streak deduction to morning hydration and drop invalid/under-streak preloads cleanly?
 - [x] Does `DailyGameReducer` contain zero DB calls or Discord calls?
-- [x] Does `PowerUpManager` delegate daytime state transitions to
-  `DailyGameReducer`?
-- [ ] Do public bot responses go to the channel directly (not as replies to player messages)?
-- [ ] Does rest cancel attacks with a public announcement?
-- [ ] Is the partial steal ratio applied consistently for both forward and retroactive steals?
-- [ ] Does a late-day steal recalculate and apply the attacker's streak bonus delta to the DB?
-- [ ] Are `rest_wakeup` events skipped in simulator replay?
-- [ ] Does the simulator use the snapshotted initial streak (not the current DB value) for steal replay?
+- [x] Does `PowerUpManager` delegate daytime and end-of-day state transitions to `DailyGameReducer`?
+- [x] Do public bot responses go to the channel directly (not as replies to player messages)?
+- [x] Does rest cancel attacks with a public announcement and block subsequent `insure` on the same day?
+- [x] Is the unattacked `insure` bonus credited before Crowd Wisdom and evening leaderboards/roles?
+- [x] Are `rest_wakeup`, `crowd_wisdom`, and `insure_bonus` events skipped in simulator replay?
+- [x] Does the simulator use the snapshotted initial streak (not the current DB value) for power-up replay?
