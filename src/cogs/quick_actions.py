@@ -774,10 +774,12 @@ class GameActionView(discord.ui.View):
         """Button callback that shows the insure confirmation."""
         player_id = str(interaction.user.id)
 
-        # Early check: can the player use a combat power-up today?
+        # Early check: can the player use insure right now?
         manager = self.bot.game.managers.get("powerup")
         if manager:
-            can_use, reason = manager.can_use_attack_powerup(player_id)
+            can_use, reason = manager.can_insure(
+                player_id, self.bot.game.daily_question_id
+            )
             if not can_use:
                 await interaction.response.send_message(reason, ephemeral=True)
                 return

@@ -297,6 +297,11 @@ class DailyGameReducer:
                     draft.states,
                     PowerUpTransition(rejection_reason="insurance_fraud"),
                 )
+            if state.is_resting:
+                return ReducerResult(
+                    draft.states,
+                    PowerUpTransition(rejection_reason="already_resting"),
+                )
             deducted, bonus_delta = self._charge_streak_cost(
                 draft, user_id, initial_streak, self.insure_streak_cost
             )

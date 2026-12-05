@@ -23,7 +23,12 @@ import unittest
 from unittest.mock import patch
 
 from src.core.events import GuessContext
-from src.core.powerup import INSURANCE_FRAUD_MESSAGE, PowerUpError, PowerUpManager
+from src.core.powerup import (
+    INSURANCE_FRAUD_MESSAGE,
+    PowerUpError,
+    PowerUpManager,
+    RESTING_INSURE_MESSAGE,
+)
 from src.core.state import DailyPlayerState
 from tests.src.core._powerup_helpers import make_config as _make_config
 from tests.src.core._powerup_helpers import make_stack
@@ -503,6 +508,17 @@ class TestInsureBehavior(_PowerUpManagerTests):
         self.manager.rest("1", self.qid, "Ans")
         self.assertTrue(self.manager._get_daily_state("1").is_resting)
 
+    def test_insure_blocked_after_resting(self):
+        self.manager.rest("1", self.qid, "Ans")
+        can_insure, reason = self.manager.can_insure("1", self.qid)
+        self.assertFalse(can_insure)
+        self.assertEqual(reason, RESTING_INSURE_MESSAGE)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("1", self.qid)
+        self.assertEqual(str(cm.exception), RESTING_INSURE_MESSAGE)
+        self.assertFalse(self.manager._get_daily_state("1").is_insured)
+        self.assertEqual(self.players["1"].answer_streak, 3)
+
     def test_insurance_fraud_after_being_jinxed(self):
         self.manager.jinx("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
@@ -888,6 +904,19 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
         self.manager.jinx("1", "2", self.qid)
         can_use, _ = self.manager.can_use_attack_powerup("3")
         self.assertTrue(can_use)
+
+    def test_overnight_restart_checks_persisted_pending_powerups(self):
+        """After an overnight restart (empty daily_state), pending DB rows block duplicate/fraud use."""
+        self.manager.jinx("1", "2", None)
+        self.manager.reset_daily_state()
+
+        can_use, reason = self.manager.can_use_attack_powerup("1", question_id=None)
+        self.assertFalse(can_use)
+        self.assertIn("already have a powerup queued", reason)
+
+        can_insure, fraud_reason = self.manager.can_insure("2", question_id=None)
+        self.assertFalse(can_insure)
+        self.assertEqual(fraud_reason, INSURANCE_FRAUD_MESSAGE)
 
 
 # ---------------------------------------------------------------------------

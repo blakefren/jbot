@@ -17,7 +17,11 @@ from src.cogs.quick_actions import (
     SkipConfirmationView,
     StealSelectView,
 )
-from src.core.powerup import COMBAT_USED_MESSAGE, INSURANCE_FRAUD_MESSAGE
+from src.core.powerup import (
+    COMBAT_USED_MESSAGE,
+    INSURANCE_FRAUD_MESSAGE,
+    RESTING_INSURE_MESSAGE,
+)
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -278,6 +282,16 @@ class TestGameActionView(QuickActionTestCase):
         self.assertIsInstance(
             interaction.response.send_message.call_args.kwargs["view"],
             InsureConfirmationView,
+        )
+
+    async def test_insure_button_blocks_resting_player(self):
+        self.powerups.rest("123", self.game.daily_question_id, "Ans")
+        interaction = make_interaction(123)
+
+        await self._button("trivia:insure").callback(interaction)
+
+        interaction.response.send_message.assert_called_once_with(
+            RESTING_INSURE_MESSAGE, ephemeral=True
         )
 
     async def test_rest_button_shows_confirmation(self):

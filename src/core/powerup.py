@@ -59,6 +59,10 @@ class PowerUpError(Exception):
 
 COMBAT_USED_MESSAGE = "You have already used a combat power-up (jinx or insure) today."
 OVERLOAD_QUEUED_MESSAGE = "You already have a powerup queued for tomorrow."
+RESTING_INSURE_MESSAGE = (
+    "You are resting today — resting players can't be jinxed or earn the "
+    "insurance bonus!"
+)
 INSURANCE_FRAUD_MESSAGE = (
     "🚨 Insurance fraud! You can't buy insurance after you've already been "
     "jinxed. Nice try."
@@ -187,6 +191,28 @@ class PowerUpManager(BaseManager):
             return False, COMBAT_USED_MESSAGE
         if question_id is None and self.data_manager.get_pending_powerup(player_id):
             return False, OVERLOAD_QUEUED_MESSAGE
+        return True, ""
+
+    def can_insure(
+        self, player_id: str, question_id: int | None = None
+    ) -> tuple[bool, str]:
+        """
+        Check if a player can use insure right now (daytime or overnight preload).
+        Returns (bool, reason).
+        """
+        can_use, reason = self.can_use_attack_powerup(player_id, question_id)
+        if not can_use:
+            return False, reason
+        state = self._get_daily_state(player_id)
+        if state.attacked_by or (
+            question_id is None
+            and self.data_manager.get_pending_powerup_for_target(
+                player_id, "jinx_preload"
+            )
+        ):
+            return False, INSURANCE_FRAUD_MESSAGE
+        if question_id is not None and state.is_resting:
+            return False, RESTING_INSURE_MESSAGE
         return True, ""
 
     def can_rest(self, player_id: str) -> tuple[bool, str]:
@@ -392,6 +418,8 @@ class PowerUpManager(BaseManager):
             )
         if transition.rejection_reason == "insurance_fraud":
             raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
+        if transition.rejection_reason == "already_resting":
+            raise PowerUpError(RESTING_INSURE_MESSAGE)
 
     def _has_pending_overnight_attack(self, attacker_id: str, victim_id: str) -> bool:
         """Return whether attacker_id has an unapplied overnight attack on victim_id."""
@@ -794,6 +822,8 @@ class PowerUpManager(BaseManager):
             raise PowerUpError(COMBAT_USED_MESSAGE)
         if state.attacked_by:
             raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
+        if state.is_resting:
+            raise PowerUpError(RESTING_INSURE_MESSAGE)
         require_streak()
 
         is_late_day = self._has_answered_today(player_id)
