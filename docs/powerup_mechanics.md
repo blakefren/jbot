@@ -263,7 +263,7 @@ Spend `JBOT_INSURE_STREAK_COST` (default 1) streak day to hedge against incoming
 
 ### Effects & Settlement Order
 
-1. **Private activation**: Replies are always ephemeral so attackers cannot see who is insured until a jinx resolves or the evening leaderboard posts `🛡️` badges.
+1. **Private activation**: Replies are always ephemeral so attackers cannot see who is insured until a jinx resolves or the evening leaderboard posts `🛡️` (active/mitigated) or `💰` (unattacked payout) badges.
 2. **Streak cost & late-day symmetry**: Deducts `JBOT_INSURE_STREAK_COST` (default 1) streak day immediately (or at morning hydration for `insure_preload`). If the player has already answered today, their earned streak bonus is recalculated downward immediately.
 3. **If jinxed (`insure -> jinx`)**: Reduces the attacker's siphon ratio by `JBOT_INSURE_JINX_MITIGATION` (default `0.5`, cutting `25%` to `12.5%`). No end-of-day flat bonus is paid.
 4. **If never attacked (`not state.attacked_by`) and correct (`state.is_correct`)**: Credits a flat `+JBOT_INSURE_UNATTACKED_BONUS` (default `+15` pts) at end of day **before** Crowd Wisdom runs, so:
@@ -347,6 +347,9 @@ Because `jinx` and `insure` streak costs are persisted to the DB at live time, t
 | `JBOT_INSURE_STREAK_COST` | `1` | Streak days deducted to activate insure |
 | `JBOT_INSURE_JINX_MITIGATION` | `0.5` | Fractional reduction applied to jinx share on an insured target (`0.5` = `25% -> 12.5%`) |
 | `JBOT_INSURE_UNATTACKED_BONUS` | `15` | End-of-day bonus for an unattacked insured solver (credited before Crowd Wisdom) |
+| `JBOT_EMOJI_INSURED` | `🛡️` | Evening leaderboard badge for an active or jinx-mitigating insurance |
+| `JBOT_EMOJI_INSURE_PAYOUT` | `💰` | Evening leaderboard badge replacing `🛡️` when an unattacked insured solver collects the payout |
+| `JBOT_EMOJI_JINX_WHIFF` | `💨` | Evening leaderboard badge replacing `🧙` on the attacker when a jinx whiffs (target missed or rested) |
 
 ---
 

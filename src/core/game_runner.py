@@ -713,29 +713,40 @@ class GameRunner:
         # when show_daily_bonuses=True — see leaderboard caller)
         if daily_question_id:
             emoji_jinxed = self.config.get("JBOT_EMOJI_JINXED")
+            emoji_jinx_whiff = self.config.get("JBOT_EMOJI_JINX_WHIFF", "💨")
             emoji_rest = self.config.get("JBOT_EMOJI_REST")
             emoji_insured = self.config.get("JBOT_EMOJI_INSURED", "🛡️")
+            emoji_insure_payout = self.config.get("JBOT_EMOJI_INSURE_PAYOUT", "💰")
 
             powerups = self.data_manager.get_powerup_usages_for_question(
                 daily_question_id
             )
+            insure_payout_users = {
+                p["user_id"] for p in powerups if p["powerup_type"] == "insure_bonus"
+            }
             for p in powerups:
                 p_type = p["powerup_type"]
                 user_id = p["user_id"]
                 target_id = p["target_user_id"]
 
                 if p_type in ("jinx", "jinx_late", "jinx_preload"):
-                    result[user_id].append(emoji_jinxed)
-                    if target_id:
-                        if show_daily_bonuses:
-                            if target_id in players_answered_correctly_today:
-                                result[target_id].append(emoji_jinxed)
+                    if show_daily_bonuses:
+                        if target_id and target_id in players_answered_correctly_today:
+                            result[user_id].append(emoji_jinxed)
+                            result[target_id].append(emoji_jinxed)
                         else:
+                            result[user_id].append(emoji_jinx_whiff)
+                    else:
+                        result[user_id].append(emoji_jinxed)
+                        if target_id:
                             result[target_id].append(emoji_jinxed)
                 elif p_type == "rest":
                     result[user_id].append(emoji_rest)
                 elif p_type in ("insure", "insure_preload"):
-                    result[user_id].append(emoji_insured)
+                    if show_daily_bonuses and user_id in insure_payout_users:
+                        result[user_id].append(emoji_insure_payout)
+                    else:
+                        result[user_id].append(emoji_insured)
 
         return dict(result)
 

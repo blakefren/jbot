@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from unittest.mock import MagicMock, patch
 
 from data.readers.question import Question
@@ -13,8 +13,10 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.config = MagicMock()
         self.defaults = {
             "JBOT_EMOJI_JINXED": "🥶",
+            "JBOT_EMOJI_JINX_WHIFF": "💨",
             "JBOT_EMOJI_REST": "😴",
             "JBOT_EMOJI_INSURED": "🛡️",
+            "JBOT_EMOJI_INSURE_PAYOUT": "💰",
             "JBOT_EMOJI_STREAK": "🔥",
             "JBOT_EMOJI_FASTEST": "🥇",
             "JBOT_EMOJI_FIRST_TRY": "🎯",
@@ -97,6 +99,32 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
         self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
 
+    def test_leaderboard_jinx_whiff_badge_when_target_misses(self):
+        self._powerup("jinx", "p1", "p2")
+        self._guess("p1")
+        self._guess("p2", "wrong", correct=False)
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        self.assertIn("💨", p1_line)
+        self.assertNotIn("🥶", p1_line)
+        self.assertNotIn("🥶", p2_line)
+        self.assertNotIn("💨", p2_line)
+
+    def test_leaderboard_jinx_whiff_badge_when_target_rests(self):
+        self._powerup("jinx", "p1", "p2")
+        self._powerup("rest", "p2")
+        self._guess("p1")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        self.assertIn("💨", self._player_line(leaderboard, "Player1"))
+        self.assertNotIn("🥶", self._player_line(leaderboard, "Player1"))
+        self.assertIn("😴", self._player_line(leaderboard, "Player2"))
+        self.assertNotIn("🥶", self._player_line(leaderboard, "Player2"))
+
     def test_leaderboard_rest_badge(self):
         self._powerup("rest", "p1")
 
@@ -112,6 +140,19 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
 
         self.assertIn("🛡️", self._player_line(leaderboard, "Player1"))
         self.assertIn("🛡️", self._player_line(leaderboard, "Player2"))
+
+    def test_leaderboard_insure_payout_badge_replaces_shield(self):
+        self._powerup("insure", "p1")
+        self._powerup("insure_bonus", "p1")
+        self._powerup("insure_preload", "p2")
+        self._powerup("insure_bonus", "p2")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        for name in ("Player1", "Player2"):
+            line = self._player_line(leaderboard, name)
+            self.assertIn("💰", line)
+            self.assertNotIn("🛡️", line)
 
     def test_leaderboard_no_badges_if_not_show_daily_bonuses(self):
         self._powerup("rest", "p1")
