@@ -1300,6 +1300,20 @@ class GameRunner:
         is_active_question = daily_question_id == self.daily_question_id
         apply_eod = not is_active_question
 
+        # When replaying a settled question with end-of-day logic, include yesterday's
+        # streak keepers so grace-period players are not treated as streak-reset in
+        # scorer_old (which would over-credit their streak by +N on top of +1).
+        prev_streak_keepers: set[str] | None = None
+        if apply_eod:
+            prev_dq_id = self.data_manager.get_previous_daily_question_id(
+                daily_question_id
+            )
+            prev_streak_keepers = (
+                self.data_manager.get_streak_keepers(prev_dq_id)
+                if prev_dq_id is not None
+                else set()
+            )
+
         # 2. Run Scorer (Old)
         scorer_old = DailyGameSimulator(
             daily_q,
@@ -1309,6 +1323,7 @@ class GameRunner:
             initial_states,
             self.config,
             answer_checker=self.answer_checker,
+            prev_streak_keepers=prev_streak_keepers,
         )
         results_old = scorer_old.run(apply_end_of_day=apply_eod)
 
@@ -1321,6 +1336,7 @@ class GameRunner:
             initial_states,
             self.config,
             answer_checker=self.answer_checker,
+            prev_streak_keepers=prev_streak_keepers,
         )
         results_new = scorer_new.run(apply_end_of_day=apply_eod)
 

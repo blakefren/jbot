@@ -545,3 +545,101 @@ class TestRecalculateScores(unittest.TestCase):
         self.assertEqual(self._player("p2").answer_streak, 7)
         self.assertEqual(self._player("p2").score, 1000)
         self.assertEqual({row["player_id"] for row in self._adjustments()}, {"p1"})
+
+    def _log_previous_day(self, answer="prev_ans", solved_by=(), rested_by=()):
+        """Log a daily question dated yesterday and record who kept their streak."""
+        yesterday = self.data_manager.get_today() - timedelta(days=1)
+        prev_q = Question(
+            question="Prev Q", answer=answer, category="C", clue_value=100
+        )
+        prev_dq_id = self.data_manager.log_daily_question(prev_q)
+        self.db.execute_update(
+            "UPDATE daily_questions SET sent_at = ? WHERE id = ?",
+            (yesterday, prev_dq_id),
+        )
+        for player_id in solved_by:
+            self.data_manager.log_player_guess(
+                player_id, player_id, prev_dq_id, answer, True
+            )
+        for player_id in rested_by:
+            self.data_manager.log_powerup_usage(player_id, "rest", None, prev_dq_id)
+        return prev_dq_id
+
+    def test_post_eod_add_answer_respects_grace_period_streak_keepers(self):
+        """
+        Regression (Nov 17 DrKnickers incident): When add_answer runs after
+        end-of-day settlement on a player protected by the 1-day grace period
+        (answered or rested yesterday), real EOD kept their streak at N.
+        scorer_old must also receive prev_streak_keepers so streak_diff is +1
+        (N -> N+1), not N+1 (N -> 2N+1).
+        """
+        self.data_manager.create_player("p_solved", "DrKnickers")
+        self.data_manager.create_player("p_rested", "RestedYesterday")
+        self._log_previous_day(solved_by=["p_solved"], rested_by=["p_rested"])
+
+        self.data_manager.update_lifetime_stats(
+            "p_solved", score=1000, answer_streak=12
+        )
+        self.data_manager.update_lifetime_stats("p_rested", score=1000, answer_streak=5)
+
+        today_q = Question(
+            question="Today Q", answer="ALLY", category="C", clue_value=100
+        )
+        self.daily_question_id = self.data_manager.log_daily_question(today_q)
+        _, _, self.question_db_id = self.data_manager.get_todays_daily_question()
+        self.game_runner.daily_q = today_q
+        self.game_runner.daily_question_id = self.daily_question_id
+        self.game_runner.question_db_id = self.question_db_id
+
+        self._guess("p_solved", "allies", "2026-11-17 16:15:18")
+        self._guess("p_rested", "allies", "2026-11-17 16:20:00")
+
+        # Real end-of-day runs: both players are in prev_streak_keepers so
+        # their streaks remain 12 and 5, and daily_question_id becomes None.
+        self.game_runner.end_daily_game()
+        self.assertEqual(self._player("p_solved").answer_streak, 12)
+        self.assertEqual(self._player("p_rested").answer_streak, 5)
+
+        result = self.game_runner.recalculate_scores_for_new_answer(
+            "Allies", "admin1", dry_run=False
+        )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["updated_players"], 2)
+        self.assertEqual(self._player("p_solved").answer_streak, 13)
+        self.assertEqual(self._player("p_rested").answer_streak, 6)
+
+    def test_post_eod_add_answer_restores_reset_streak_without_grace_period(self):
+        """
+        When add_answer runs after end-of-day settlement for a player who did NOT
+        keep their streak yesterday, real EOD reset their streak from N -> 0.
+        Adding the alt answer should restore it to N + 1.
+        """
+        self.data_manager.create_player("p1", "MissedTwoDays")
+        # Yesterday's question exists, but p1 did not answer or rest on it.
+        self._log_previous_day(solved_by=[])
+
+        self.data_manager.update_lifetime_stats("p1", score=1000, answer_streak=12)
+
+        today_q = Question(
+            question="Today Q", answer="ALLY", category="C", clue_value=100
+        )
+        self.daily_question_id = self.data_manager.log_daily_question(today_q)
+        _, _, self.question_db_id = self.data_manager.get_todays_daily_question()
+        self.game_runner.daily_q = today_q
+        self.game_runner.daily_question_id = self.daily_question_id
+        self.game_runner.question_db_id = self.question_db_id
+
+        self._guess("p1", "allies", "2026-11-17 16:15:18")
+
+        # Real end-of-day resets p1's streak from 12 -> 0 (no grace period).
+        self.game_runner.end_daily_game()
+        self.assertEqual(self._player("p1").answer_streak, 0)
+
+        result = self.game_runner.recalculate_scores_for_new_answer(
+            "Allies", "admin1", dry_run=False
+        )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["updated_players"], 1)
+        self.assertEqual(self._player("p1").answer_streak, 13)
