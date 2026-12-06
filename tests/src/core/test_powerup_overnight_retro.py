@@ -80,54 +80,6 @@ class TestOvernightJinx(unittest.TestCase):
         self.assertEqual(stack.usages(), [("attacker", "jinx_preload", "target", None)])
 
 
-class TestOvernightSteal(unittest.TestCase):
-    def test_overnight_steal_logs_preload_type(self):
-        manager, stack = _make_manager(self)
-        manager.steal("attacker", "target", question_id=None)
-        self.assertEqual(
-            stack.usages(), [("attacker", "steal_preload", "target", None)]
-        )
-
-    def test_overnight_steal_does_not_deduct_streak_immediately(self):
-        manager, stack = _make_manager(self)
-        initial_streak = stack.players["attacker"].answer_streak  # 5
-        manager.steal("attacker", "target", question_id=None)
-        # Streak deduction now happens at hydration, not here
-        self.assertEqual(stack.players["attacker"].answer_streak, initial_streak)
-
-    def test_overnight_steal_message_shows_projected_cost(self):
-        manager, stack = _make_manager(self)
-        result = manager.steal("attacker", "target", question_id=None)
-        # Message should still mention the upcoming sacrifice
-        self.assertIn("sacrifice", result.lower())
-
-    def test_overnight_steal_sets_state_at_pretime(self):
-        """State is set immediately at pre-load time for retaliation blocking."""
-        manager, stack = _make_manager(self)
-        manager.steal("attacker", "target", question_id=None)
-        # Daily_state is mutated at pre-load time for retaliation blocking
-        attacker_state = manager._get_daily_state("attacker")
-        target_state = manager._get_daily_state("target")
-        self.assertEqual(attacker_state.stealing_from, "target")
-        self.assertIn("attacker", target_state.attacked_by)
-
-    def test_overnight_steal_blocks_if_already_queued(self):
-        manager, stack = _make_manager(self)
-        stack.data_manager.log_powerup_usage("attacker", "steal_preload", "third", None)
-        with self.assertRaises(PowerUpError) as cm:
-            manager.steal("attacker", "target", question_id=None)
-        self.assertIn("already have a powerup queued", str(cm.exception))
-        self.assertEqual(len(stack.usages()), 1)
-
-    def test_overnight_steal_blocks_duplicate_target(self):
-        manager, stack = _make_manager(self)
-        stack.data_manager.log_powerup_usage("third", "steal_preload", "target", None)
-        with self.assertRaises(PowerUpError) as cm:
-            manager.steal("attacker", "target", question_id=None)
-        self.assertIn("already being targeted", str(cm.exception))
-        self.assertEqual(len(stack.usages()), 1)
-
-
 class TestHydration(unittest.TestCase):
     def test_hydrate_jinx_preload_sets_flags(self):
         manager, stack = _make_manager(self)
@@ -141,24 +93,6 @@ class TestHydration(unittest.TestCase):
         # The queued row is promoted to the new question day
         self.assertEqual(
             stack.usages(), [("attacker", "jinx_preload", "target", next_day_id)]
-        )
-
-    def test_hydrate_steal_preload_sets_flags(self):
-        manager, stack = _make_manager(self)
-        stack.data_manager.log_powerup_usage(
-            "attacker", "steal_preload", "target", None
-        )
-        next_day_id = stack.new_question_day()
-        manager.hydrate_pending_powerups(question_id=next_day_id)
-        state = manager._get_daily_state("attacker")
-        self.assertEqual(state.stealing_from, "target")
-        # Streak cost deducted at hydration time: 5 - 3 = 2
-        self.assertEqual(stack.players["attacker"].answer_streak, 2)
-        self.assertEqual(
-            manager._get_daily_state("target").steal_attempt_by, "attacker"
-        )
-        self.assertEqual(
-            stack.usages(), [("attacker", "steal_preload", "target", next_day_id)]
         )
 
     def test_hydrate_empty_pending_is_noop(self):
@@ -311,53 +245,6 @@ class TestRetroactiveJinx(unittest.TestCase):
         self.assertIn("already answered", result)
 
 
-class TestRetroactiveSteal(unittest.TestCase):
-    def _setup_with_answered_target(self, target_bonuses=None):
-        manager, stack = _make_manager(self)
-        target_state = manager._get_daily_state("target")
-        target_state.is_correct = True
-        target_state.score_earned = 50
-        target_state.bonuses = (
-            target_bonuses if target_bonuses is not None else {"try": 20}
-        )
-        return manager, stack
-
-    def test_retro_steal_deducts_higher_cost(self):
-        manager, stack = self._setup_with_answered_target()
-        manager.steal("attacker", "target", question_id=stack.question_id)
-        # streak 5 - 5 (retro cost) = 0
-        self.assertEqual(stack.players["attacker"].answer_streak, 0)
-
-    def test_retro_steal_transfers_bonuses_immediately(self):
-        manager, stack = self._setup_with_answered_target(target_bonuses={"try": 20})
-        manager.steal("attacker", "target", question_id=stack.question_id)
-        # try bonus of 20 transferred
-        self.assertEqual(stack.players["attacker"].score, 120)
-        self.assertEqual(stack.players["target"].score, 80)
-
-    def test_retro_steal_nothing_to_steal(self):
-        manager, stack = self._setup_with_answered_target(target_bonuses={})
-        result = manager.steal("attacker", "target", question_id=stack.question_id)
-        self.assertIn("nothing to steal", result)
-        # No score changes
-        self.assertEqual(stack.players["attacker"].score, 100)
-        self.assertEqual(stack.players["target"].score, 100)
-
-    def test_normal_steal_uses_lower_cost(self):
-        """Normal path (target not answered): streak cost is STEAL_STREAK_COST."""
-        manager, stack = _make_manager(self)
-        manager.steal("attacker", "target", question_id=stack.question_id)
-        # streak 5 - 3 = 2
-        self.assertEqual(stack.players["attacker"].answer_streak, 2)
-
-    def test_normal_steal_no_immediate_transfer(self):
-        manager, stack = _make_manager(self)
-        manager.steal("attacker", "target", question_id=stack.question_id)
-        # No score change yet
-        self.assertEqual(stack.players["attacker"].score, 100)
-        self.assertEqual(stack.players["target"].score, 100)
-
-
 # ---------------------------------------------------------------------------
 # DailyGameSimulator — overnight and retroactive
 # ---------------------------------------------------------------------------
@@ -370,60 +257,6 @@ def _make_question():
 def _ts(hour, minute=0):
     """Helper: datetime for today at given time."""
     return datetime.now().replace(hour=hour, minute=minute, second=0, microsecond=0)
-
-
-class TestSimulatorOvernightStealPreload(unittest.TestCase):
-    """
-    steal_preload: streak cost is applied by apply_steal at preload/hydration time.
-    The snapshot captures the PRE-deduction streak; the simulator applies the
-    cost as a negative streak_delta (same as a daytime steal).
-    """
-
-    def test_steal_preload_applies_streak_delta(self):
-        """Thief's streak_delta should be -cost+1 after steal_preload + answering."""
-        config = _make_config()
-        # Snapshot streak = 5 (pre-deduction; cost=3 will be applied by apply_steal)
-        attacker = Player(id="A", name="A", score=0, answer_streak=5)
-        target = Player(id="T", name="T", score=0, answer_streak=3)
-        initial_states = {"A": attacker, "T": target}
-
-        events = [
-            PowerUpEvent(_ts(2), "A", "steal_preload", "T"),
-            GuessEvent(_ts(9), "T", "correct"),
-            GuessEvent(_ts(9, 1), "A", "correct"),
-        ]
-        sim = DailyGameSimulator(
-            _make_question(), ["correct"], None, events, initial_states, config
-        )
-        results = sim.run(apply_end_of_day=False)
-
-        # apply_steal sets streak_delta=-3; answering adds +1 → net = -2
-        self.assertEqual(results["A"]["streak_delta"], -2)
-
-    def test_steal_preload_still_steals_bonuses(self):
-        """Bonuses are still transferred when target answers after a steal_preload."""
-        config = _make_config()
-        # Snapshot streak = 5 (pre-deduction)
-        attacker = Player(id="A", name="A", score=0, answer_streak=5)
-        target = Player(id="T", name="T", score=0, answer_streak=3)
-        initial_states = {"A": attacker, "T": target}
-
-        events = [
-            PowerUpEvent(_ts(2), "A", "steal_preload", "T"),
-            GuessEvent(_ts(9), "T", "correct"),
-        ]
-        sim = DailyGameSimulator(
-            _make_question(), ["correct"], None, events, initial_states, config
-        )
-        sim.run(apply_end_of_day=False)
-
-        target_state = sim.daily_state["T"]
-        attacker_state = sim.daily_state["A"]
-        # Something should have been stolen (try bonus from first correct)
-        total = target_state.score_earned + attacker_state.score_earned
-        self.assertGreater(total, 0)
-        # Attacker gained from steal
-        self.assertGreater(attacker_state.score_earned, 0)
 
 
 class TestSimulatorRetroactiveJinx(unittest.TestCase):
@@ -485,51 +318,6 @@ class TestSimulatorRetroactiveJinx(unittest.TestCase):
         self.assertEqual(attacker_state.streak_delta, -2)
 
 
-class TestSimulatorRetroactiveSteal(unittest.TestCase):
-    def test_retro_steal_higher_streak_cost(self):
-        """Retroactive steal applies JBOT_RETRO_STEAL_STREAK_COST."""
-        config = _make_config(steal_cost=3, retro_steal_cost=5)
-        attacker = Player(id="A", name="A", score=0, answer_streak=6)
-        target = Player(id="T", name="T", score=0, answer_streak=3)
-        initial_states = {"A": attacker, "T": target}
-
-        # Target answers, then attacker steals retroactively
-        events = [
-            GuessEvent(_ts(9), "T", "correct"),
-            PowerUpEvent(_ts(9, 30), "A", "steal", "T"),
-        ]
-        sim = DailyGameSimulator(
-            _make_question(), ["correct"], None, events, initial_states, config
-        )
-        sim.run(apply_end_of_day=False)
-
-        attacker_state = sim.daily_state["A"]
-        # Streak cost = retro cost of 5
-        self.assertEqual(attacker_state.streak_delta, -5)
-
-    def test_retro_steal_immediate_bonus_transfer(self):
-        """Bonuses are transferred immediately when steal is retroactive."""
-        config = _make_config()
-        attacker = Player(id="A", name="A", score=0, answer_streak=6)
-        target = Player(id="T", name="T", score=0, answer_streak=3)
-        initial_states = {"A": attacker, "T": target}
-
-        events = [
-            GuessEvent(_ts(9), "T", "correct"),
-            PowerUpEvent(_ts(9, 30), "A", "steal", "T"),
-        ]
-        sim = DailyGameSimulator(
-            _make_question(), ["correct"], None, events, initial_states, config
-        )
-        sim.run(apply_end_of_day=False)
-
-        attacker_state = sim.daily_state["A"]
-        target_state = sim.daily_state["T"]
-        total = attacker_state.score_earned + target_state.score_earned
-        self.assertGreater(total, 0)
-        self.assertGreater(attacker_state.score_earned, 0)
-
-
 class TestSimulatorJinxPreload(unittest.TestCase):
     """jinx_preload simulator events: flags are set, no scores change."""
 
@@ -586,19 +374,6 @@ class TestSimulatorRest(unittest.TestCase):
         sim = self._make_sim({"A": attacker, "T": target}, events)
         sim.run(apply_end_of_day=False)
         self.assertIsNone(sim.daily_state["T"].jinxed_by)
-        self.assertTrue(sim.daily_state["T"].is_resting)
-
-    def test_rest_cancels_pending_steal(self):
-        """When target rests after a forward steal, steal_attempt_by is cleared."""
-        attacker = Player(id="A", name="A", score=0, answer_streak=4)
-        target = Player(id="T", name="T", score=0, answer_streak=5)
-        events = [
-            PowerUpEvent(_ts(8), "A", "steal", "T"),
-            PowerUpEvent(_ts(9), "T", "rest", None),
-        ]
-        sim = self._make_sim({"A": attacker, "T": target}, events)
-        sim.run(apply_end_of_day=False)
-        self.assertIsNone(sim.daily_state["T"].steal_attempt_by)
         self.assertTrue(sim.daily_state["T"].is_resting)
 
     def test_rest_wakeup_is_no_op(self):

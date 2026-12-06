@@ -1,7 +1,7 @@
 """
 Test retaliation blocking for power-ups.
 
-When one player attacks another (jinx or steal), the target cannot
+When one player attacks another (jinx), the target cannot
 retaliate (attack back) on the same day.
 """
 
@@ -31,9 +31,6 @@ class TestRetaliationBlocking(unittest.TestCase):
         # Configure config mocks with all required values
         self.config.get.side_effect = lambda key, default=None: {
             "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_SILENCED": "🤐",
-            "JBOT_EMOJI_STOLEN_FROM": "💸",
-            "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
             "JBOT_EMOJI_REST_WAKEUP": "⏰",
             "JBOT_EMOJI_STREAK": "🔥",
@@ -42,8 +39,6 @@ class TestRetaliationBlocking(unittest.TestCase):
             "JBOT_EMOJI_FASTEST": "⚡",
             "JBOT_EMOJI_FASTEST_CSV": "🥇,🥈,🥉",
             "JBOT_REST_MULTIPLIER": "0.2",
-            "JBOT_STEAL_STREAK_COST": "3",
-            "JBOT_RETRO_STEAL_STREAK_COST": "5",
             "JBOT_JINX_SHARE_RATIO": "0.25",
             "JBOT_JINX_STREAK_COST": "2",
             "JBOT_JINX_WHIFF_REFUND": "1",
@@ -84,64 +79,6 @@ class TestRetaliationBlocking(unittest.TestCase):
             self.stack.usages(), [(attacker_id, "jinx", target_id, question_id)]
         )
 
-    def test_steal_blocks_retaliation(self):
-        """Test that after being stolen from, a player cannot steal back."""
-        thief_id = "thief"
-        target_id = "target"
-        question_id = self.question_id
-
-        # Thief steals from target
-        self.manager.steal(thief_id, target_id, question_id)
-
-        # Verify target's attacked_by now contains thief
-        target_state = self.manager._get_daily_state(target_id)
-        self.assertIn(thief_id, target_state.attacked_by)
-
-        # Target tries to retaliate (steal back) - should be blocked
-        with self.assertRaises(PowerUpError) as context:
-            self.manager.steal(target_id, thief_id, question_id)
-
-        self.assertIn("retaliat", str(context.exception).lower())
-        self.assertEqual(
-            self.stack.usages(), [(thief_id, "steal", target_id, question_id)]
-        )
-        self.assertEqual(self.stack.players["target"].answer_streak, 10)
-
-    def test_jinx_then_steal_blocks_retaliation(self):
-        """Test that after being jinxed, a player cannot steal."""
-        attacker_id = "attacker"
-        target_id = "target"
-        question_id = self.question_id
-
-        # Attacker jinxes target
-        self.manager.jinx(attacker_id, target_id, question_id)
-
-        # Target tries to steal back - should be blocked even though it's a different attack type
-        with self.assertRaises(PowerUpError) as context:
-            self.manager.steal(target_id, attacker_id, question_id)
-
-        self.assertIn("retaliat", str(context.exception).lower())
-        self.assertEqual(len(self.stack.usages()), 1)
-        self.assertEqual(self.stack.players["target"].answer_streak, 10)
-
-    def test_steal_then_jinx_blocks_retaliation(self):
-        """Test that after being stolen from, a player cannot jinx."""
-        attacker_id = "attacker"
-        target_id = "target"
-        question_id = self.question_id
-
-        # Attacker steals from target
-        self.manager.steal(attacker_id, target_id, question_id)
-
-        # Target tries to jinx back - should be blocked even though it's a different attack type
-        with self.assertRaises(PowerUpError) as context:
-            self.manager.jinx(target_id, attacker_id, question_id)
-
-        self.assertIn("retaliat", str(context.exception).lower())
-        self.assertEqual(
-            self.stack.usages(), [(attacker_id, "steal", target_id, question_id)]
-        )
-
     def test_overnight_jinx_blocks_retaliation(self):
         """Test that after being targeted for overnight jinx, player cannot retaliate."""
         attacker_id = "attacker"
@@ -161,27 +98,6 @@ class TestRetaliationBlocking(unittest.TestCase):
         self.assertIn("retaliat", str(context.exception).lower())
         self.assertEqual(
             self.stack.usages(), [(attacker_id, "jinx_preload", target_id, None)]
-        )
-
-    def test_overnight_steal_blocks_retaliation(self):
-        """Test that after being targeted for overnight steal, player cannot retaliate."""
-        thief_id = "thief"
-        target_id = "target"
-
-        # Thief queues overnight steal for target
-        self.manager.steal(thief_id, target_id, question_id=None)
-
-        # Verify target's attacked_by now contains thief
-        target_state = self.manager._get_daily_state(target_id)
-        self.assertIn(thief_id, target_state.attacked_by)
-
-        # Target tries to retaliate overnight - should be blocked
-        with self.assertRaises(PowerUpError) as context:
-            self.manager.steal(target_id, thief_id, question_id=None)
-
-        self.assertIn("retaliat", str(context.exception).lower())
-        self.assertEqual(
-            self.stack.usages(), [(thief_id, "steal_preload", target_id, None)]
         )
 
     def test_non_retaliatory_attack_allowed(self):

@@ -129,7 +129,7 @@ class ProceduralStrategy(Strategy):
         self.speed = speed  # Fast, Average, Slow
         self.correctness = correctness  # High, Usually, Sometimes
         self.aggression = aggression  # Aggressive, Frequent, Rarely
-        self.core_strategy = core_strategy  # Troll, Rester, Thief, Random, Passive
+        self.core_strategy = core_strategy  # Troll, Rester, Random, Passive
         # Attack chosen in decide_action, resolved in decide_attack (one instance per player).
         self._attack_type = None
 
@@ -144,14 +144,13 @@ class ProceduralStrategy(Strategy):
 
         # 1. Powerup Logic
         # Base probability of using a powerup, scaled per-strategy by difficulty.
-        # Troll/Thief: slightly more active on Hard (bigger bonuses and streaks at risk).
+        # Troll: slightly more active on Hard (bigger scores and streaks at risk).
         # Random: unaffected by difficulty.
         if self.core_strategy != "Passive":
             chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
             base_chance = chance_map.get(self.aggression, 0.0)
             diff_scale = {
                 "Troll": {"Low": 0.70, "Medium": 1.00, "High": 1.30},
-                "Thief": {"Low": 0.80, "Medium": 1.00, "High": 1.30},
             }.get(self.core_strategy, {"Low": 1.0, "Medium": 1.0, "High": 1.0})
             adjusted_chance = min(1.0, base_chance * diff_scale[difficulty])
             use_powerup = random.random() < adjusted_chance
@@ -159,20 +158,14 @@ class ProceduralStrategy(Strategy):
             use_powerup = False
 
         if use_powerup:
-            # TODO: Simulation only emits live-day powerup types ("jinx", "steal",
+            # TODO: Simulation only emits live-day powerup types ("jinx",
             # "rest"). It does not model overnight preloading ("jinx_preload",
-            # "steal_preload"), so the streak_delta double-count guard and
-            # retro-preload interaction in the simulator are not exercised here.
-            # Update strategies to emit preload events if overnight balance
-            # simulation is ever needed.
+            # "insure_preload") or insure yet.
             p_type = None
             if self.core_strategy == "Troll":
                 p_type = "jinx"
-            elif self.core_strategy == "Thief":
-                p_type = "steal"
             elif self.core_strategy == "Random":
-                r = random.random()
-                p_type = "rest" if r < 0.33 else "jinx" if r < 0.66 else "steal"
+                p_type = "rest" if random.random() < 0.5 else "jinx"
 
             if p_type == "rest":
                 # Resting players skip guessing for the day
@@ -187,7 +180,7 @@ class ProceduralStrategy(Strategy):
             can_jinx = (
                 game_state.players[player_id].answer_streak >= REDUCER.jinx_streak_cost
             )
-            if p_type == "steal" or (p_type == "jinx" and can_jinx):
+            if p_type == "jinx" and can_jinx:
                 self._attack_type = p_type
 
         # 2. Guess Logic
@@ -198,11 +191,7 @@ class ProceduralStrategy(Strategy):
         if self._attack_type is None:
             return []
         timestamp = self._create_powerup_time(game_state.base_time)
-        weight = (
-            (lambda p: p.answer_streak)
-            if self._attack_type == "jinx"
-            else (lambda p: p.score)
-        )
+        weight = lambda p: p.answer_streak
         target = self._pick_target_weighted(
             player_id, game_state, weight, self._attack_type, timestamp
         )
@@ -366,8 +355,8 @@ class GameState:
         self.days_left = days_left  # Including today
         self.solve_counts = solve_counts if solve_counts is not None else {}
         self.days_observed = days_observed
-        # A player can be the target of one jinx and one steal per day.
-        self.claimed_targets: dict[str, set] = {"jinx": set(), "steal": set()}
+        # A player can be the target of one jinx per day.
+        self.claimed_targets: dict[str, set] = {"jinx": set()}
         # When each resting player rested today; resters can't be targeted afterwards.
         self.rest_times: dict[str, datetime.datetime] = {}
 
@@ -444,7 +433,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             "Adaptive", "Fast", "High", "Frequent", "Adaptive"
         )
 
-    # 2. The Scrapper (Average, Usually Acc) -> Should steal/jinx to catch up
+    # 2. The Scrapper (Average, Usually Acc) -> Should jinx to catch up
     for i in range(20):
         pid = f"adaptive_scrapper_{i+1}"
         players[pid] = Player(id=pid, name=f"Adaptive_Scrapper_{i+1}")
@@ -464,7 +453,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     speeds = ["Fast", "Average", "Slow"]
     corrects = ["High", "Usually", "Sometimes"]
     aggressions = ["Aggressive", "Frequent", "Rarely"]
-    cores = ["Troll", "Rester", "Thief", "Random", "Passive"]
+    cores = ["Troll", "Rester", "Random", "Passive"]
 
     for i in range(1500):  # Increased from 500 to 1500 players
         pid = f"player_{i+1}"
@@ -574,11 +563,6 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             for event in day_events
             if isinstance(event, PowerUpEvent) and event.powerup_type == "jinx"
         }
-        steal_pids = {
-            event.user_id
-            for event in day_events
-            if isinstance(event, PowerUpEvent) and event.powerup_type == "steal"
-        }
 
         # Update Persistent State (DailyGameSimulator already applied any
         # pending_rest_multiplier to correct guesses during handle_guess).
@@ -611,11 +595,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
                         "powerup_type": (
                             "rest"
                             if pid in resting_pids
-                            else (
-                                "jinx"
-                                if pid in jinx_pids
-                                else "steal" if pid in steal_pids else None
-                            )
+                            else ("jinx" if pid in jinx_pids else None)
                         ),
                     }
                 )

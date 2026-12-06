@@ -95,19 +95,6 @@ class TestScoreCalculatorCSV(unittest.TestCase):
         self.assertEqual(points, 100)
         self.assertNotIn("try_1", bonuses)
 
-    def test_stealable_amount_dynamic(self):
-        # Setup calculator with defaults
-        # self.config.get.side_effect is already set in setUp
-        calculator = ScoreCalculator(self.config)
-
-        # Simulate bonuses dict that would be generated
-        # e.g. Rank 4 (1pt), Try 4 (2pts)
-        bonuses = {"fastest_4": 1, "try_4": 2, "streak": 5}
-
-        stealable = calculator.pop_stealable_bonuses(dict(bonuses))
-        # Should sum fastest_4 + try_4 = 3
-        self.assertEqual(stealable, 3)
-
     def test_extended_fastest_emojis(self):
         # Configure emojis
         def side_effect(key, default=None):

@@ -524,7 +524,7 @@ class TestDataManager(unittest.TestCase):
     def test_get_player_scores_includes_powerup_only_player(self):
         """A player with score who only used a power-up (no guesses) appears on the leaderboard."""
         self.db.execute_update(
-            "INSERT INTO players (id, name, score) VALUES ('stealer', 'Stealer', 50)"
+            "INSERT INTO players (id, name, score) VALUES ('jinxer', 'Jinxer', 50)"
         )
         self.db.execute_update(
             "INSERT INTO daily_questions (id, question_id, sent_at) VALUES (1, 1, date('now'))"
@@ -532,29 +532,29 @@ class TestDataManager(unittest.TestCase):
         # No guess row — only a powerup_usage row
         self.db.execute_update(
             "INSERT INTO powerup_usage (user_id, powerup_type, question_id, used_at) "
-            "VALUES ('stealer', 'steal', 1, datetime('now'))"
+            "VALUES ('jinxer', 'jinx', 1, datetime('now'))"
         )
 
         scores = self.data_manager.get_player_scores()
         player_ids = [s["id"] for s in scores]
-        self.assertIn("stealer", player_ids)
+        self.assertIn("jinxer", player_ids)
 
     def test_get_player_scores_excludes_powerup_only_player_beyond_28_days(self):
         """A player whose only activity is a powerup older than 28 days is excluded."""
         self.db.execute_update(
-            "INSERT INTO players (id, name, score) VALUES ('old_stealer', 'OldStealer', 50)"
+            "INSERT INTO players (id, name, score) VALUES ('old_jinxer', 'OldJinxer', 50)"
         )
         self.db.execute_update(
             "INSERT INTO daily_questions (id, question_id, sent_at) VALUES (1, 1, date('now'))"
         )
         self.db.execute_update(
             "INSERT INTO powerup_usage (user_id, powerup_type, question_id, used_at) "
-            "VALUES ('old_stealer', 'steal', 1, datetime('now', '-30 days'))"
+            "VALUES ('old_jinxer', 'jinx', 1, datetime('now', '-30 days'))"
         )
 
         scores = self.data_manager.get_player_scores()
         player_ids = [s["id"] for s in scores]
-        self.assertNotIn("old_stealer", player_ids)
+        self.assertNotIn("old_jinxer", player_ids)
 
     def test_get_player_streaks(self):
         """Return active persisted streaks ordered from longest to shortest."""
@@ -1372,9 +1372,9 @@ class TestPendingPowerupDataManager(unittest.TestCase):
 
     def test_get_pending_powerup_for_target_returns_row(self):
         """get_pending_powerup_for_target finds a matching pending row."""
-        self._insert_preload("attacker", "steal_preload", "target")
+        self._insert_preload("attacker", "jinx_preload", "target")
         result = self.data_manager.get_pending_powerup_for_target(
-            "target", "steal_preload"
+            "target", "jinx_preload"
         )
         self.assertIsNotNone(result)
         self.assertEqual(result["target_user_id"], "target")
@@ -1388,7 +1388,7 @@ class TestPendingPowerupDataManager(unittest.TestCase):
 
     def test_get_pending_powerup_for_target_filters_by_type(self):
         """get_pending_powerup_for_target does not match a different powerup type."""
-        self._insert_preload("attacker", "steal_preload", "target")
+        self._insert_preload("attacker", "insure_preload", "target")
         result = self.data_manager.get_pending_powerup_for_target(
             "target", "jinx_preload"
         )
@@ -1414,7 +1414,7 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         q = Question("Q?", "A", "Cat", 100, "test", "Hint")
         dq_id = self.data_manager.log_daily_question(q)
         self._insert_preload("attacker", "jinx_preload", "target")
-        self._insert_preload("target", "steal_preload", "attacker")
+        self._insert_preload("target", "insure_preload", None)
 
         rows = self.data_manager.apply_pending_powerups(dq_id)
 
@@ -1432,7 +1432,7 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         self.assertEqual(rows, [])
 
     def test_apply_pending_powerups_skips_non_preload_types(self):
-        """apply_pending_powerups only touches jinx_preload/steal_preload rows."""
+        """apply_pending_powerups only touches jinx_preload/insure_preload rows."""
         q = Question("Q?", "A", "Cat", 100, "test", "Hint")
         dq_id = self.data_manager.log_daily_question(q)
         self._insert_preload("attacker", "jinx", "target")  # live type, no qid
@@ -1453,12 +1453,12 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         """After apply_pending_powerups, get_powerup_usages_for_question returns the rows."""
         q = Question("Q?", "A", "Cat", 100, "test", "Hint")
         dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "steal_preload", "target")
+        self._insert_preload("attacker", "jinx_preload", "target")
         self.data_manager.apply_pending_powerups(dq_id)
 
         usages = self.data_manager.get_powerup_usages_for_question(dq_id)
         self.assertEqual(len(usages), 1)
-        self.assertEqual(usages[0]["powerup_type"], "steal_preload")
+        self.assertEqual(usages[0]["powerup_type"], "jinx_preload")
         self.assertEqual(usages[0]["user_id"], "attacker")
         self.assertEqual(usages[0]["target_user_id"], "target")
 
@@ -1564,7 +1564,7 @@ class TestRollbackQuestionDay(unittest.TestCase):
         self.assertIsNone(rows[0]["event_sequence"])
 
     def test_rollback_does_not_re_null_non_preload_powerups(self):
-        # Normal daytime powerup (e.g. steal with a real question_id) should NOT
+        # Normal daytime powerup (e.g. jinx with a real question_id) should NOT
         # be re-nulled by rollback.
         self.dm.log_powerup_usage("alice", "jinx", "bob", self.dq_id)
 
@@ -1709,9 +1709,6 @@ class TestGameRunnerRollbackOnSkip(unittest.TestCase):
             "JBOT_EMOJI_STREAK": "🔥",
             "JBOT_EMOJI_STREAK_BROKEN": "💔",
             "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_SILENCED": "🤐",
-            "JBOT_EMOJI_STOLEN_FROM": "💸",
-            "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
             "JBOT_EMOJI_REST_WAKEUP": "⏰",
         }

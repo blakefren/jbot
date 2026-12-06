@@ -35,12 +35,6 @@ class TestDailyPlayerState(unittest.TestCase):
         state.jinx_target = "p2"
         self.assertTrue(state.attack_powerup_used_today)
 
-    def test_attack_powerup_used_today_stealing(self):
-        state = DailyPlayerState()
-        # stealing_from set means this player USED a steal on someone else
-        state.stealing_from = "p2"
-        self.assertTrue(state.attack_powerup_used_today)
-
     def test_attack_powerup_used_today_insuring(self):
         state = DailyPlayerState()
         state.is_insured = True
@@ -52,8 +46,4 @@ class TestDailyPlayerState(unittest.TestCase):
 
         # Being jinxed by someone else
         state.jinxed_by = "p2"
-        self.assertFalse(state.attack_powerup_used_today)
-
-        # Being stolen from
-        state.steal_attempt_by = "p2"
         self.assertFalse(state.attack_powerup_used_today)

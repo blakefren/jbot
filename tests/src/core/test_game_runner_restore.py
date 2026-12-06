@@ -32,7 +32,7 @@ class TestGameRunnerRestore(unittest.TestCase):
         self.daily_question_id = self.data_manager.log_daily_question(self.question)
         _, _, self.question_db_id = self.data_manager.get_todays_daily_question()
 
-        self.config = make_config(steal_cost=3)
+        self.config = make_config()
         self.config.is_seasons_enabled.return_value = False
         # The selector only talks to datasets/Gemini and is unused by restore.
         with patch("src.core.game_runner.ConfigReader", return_value=self.config):
@@ -108,18 +108,16 @@ class TestGameRunnerRestore(unittest.TestCase):
 
         self.assertEqual(self.game_runner.managers["powerup"].daily_state, {})
 
-    def test_restore_game_state_uses_snapshot_for_steal_preload(self):
+    def test_restore_game_state_uses_snapshot_for_jinx_preload(self):
         """
         Regression: after a bot restart, restore_game_state must use the pre-hydration
-        snapshot (not current players) so that steal_preload events are replayed with the
-        original streak.  When the post-deduction streak is 0, apply_steal silently bails
-        out and stealing_from is never set — the steal is lost and powerup_used_today
-        stays False, letting the thief use a second power-up.
+        snapshot (not current players) so that jinx_preload events are replayed with the
+        original streak.
         """
-        steal_streak_cost = 3
-        thief_id, target_id = "thief", "target"
+        jinx_streak_cost = 2
+        attacker_id, target_id = "attacker", "target"
         for player_id, name, streak in (
-            (thief_id, "Thief", steal_streak_cost),  # exactly the cost in streak days
+            (attacker_id, "Attacker", jinx_streak_cost),
             (target_id, "Target", 5),
         ):
             self.data_manager.create_player(player_id, name)
@@ -133,35 +131,28 @@ class TestGameRunnerRestore(unittest.TestCase):
         self.game_runner.daily_q = question
         self.game_runner.daily_question_id = self.daily_question_id
 
-        # Overnight steal queued, then hydrated at the start of the day.
-        self.data_manager.log_powerup_usage(thief_id, "steal_preload", target_id, None)
+        # Overnight jinx queued, then hydrated at the start of the day.
+        self.data_manager.log_powerup_usage(
+            attacker_id, "jinx_preload", target_id, None
+        )
         pum = self.game_runner.managers["powerup"]
         pum.hydrate_pending_powerups(self.daily_question_id)
-        self.assertEqual(self.player_manager.get_player(thief_id).answer_streak, 0)
+        self.assertEqual(self.player_manager.get_player(attacker_id).answer_streak, 0)
         self._guess(target_id, "Alpha", "2023-01-01 10:05:00", is_correct=True)
 
         # Simulate the restart: transient state is gone, only the DB remains.
         pum.reset_daily_state()
         self.game_runner.restore_game_state()
 
-        # With the snapshot (pre-deduction streak=3), apply_steal should correctly set
-        # stealing_from — attack_powerup_used_today must be True so no second steal is possible.
-        thief_state = pum.daily_state.get(thief_id)
-        self.assertIsNotNone(thief_state, "Thief state should be in daily_state")
-        self.assertEqual(
-            thief_state.stealing_from,
-            target_id,
-            "stealing_from must be set after restore; with post-deduction streak=0 "
-            "the old code silently dropped the steal and left attack_powerup_used_today=False",
-        )
-        self.assertTrue(
-            thief_state.attack_powerup_used_today,
-            "attack_powerup_used_today must be True after overnight steal is restored",
-        )
+        attacker_state = pum.daily_state.get(attacker_id)
+        self.assertIsNotNone(attacker_state, "Attacker state should be in daily_state")
+        self.assertEqual(attacker_state.jinx_target, target_id)
+        self.assertTrue(attacker_state.attack_powerup_used_today)
+        self.assertEqual(attacker_state.streak_delta, -jinx_streak_cost)
 
     def test_fetch_daily_events_parsing(self):
         """Test that _fetch_daily_events correctly parses DB records into Event objects."""
-        self._powerup("p2", "steal", "p1", "2023-01-01 09:00:00")
+        self._powerup("p2", "jinx", "p1", "2023-01-01 09:00:00")
         self._guess("p1", "Alpha", "2023-01-01 10:00:00", is_correct=True)
 
         events = self.game_runner._fetch_daily_events(self.daily_question_id)
@@ -174,16 +165,16 @@ class TestGameRunnerRestore(unittest.TestCase):
         self.assertEqual(guess_event.guess_text, "Alpha")
         self.assertEqual(guess_event.timestamp, datetime(2023, 1, 1, 10, 0, 0))
 
-        # Check PowerUp Event (Steal)
+        # Check PowerUp Event (Jinx)
         powerup_event = next(e for e in events if isinstance(e, PowerUpEvent))
         self.assertEqual(powerup_event.user_id, "p2")
-        self.assertEqual(powerup_event.powerup_type, "steal")
+        self.assertEqual(powerup_event.powerup_type, "jinx")
         self.assertEqual(powerup_event.target_user_id, "p1")
         self.assertEqual(powerup_event.timestamp, datetime(2023, 1, 1, 9, 0, 0))
 
     def test_fetch_daily_events_preserves_recorded_event_sequence(self):
         # Recorded order (power-up, then guess) wins over the conflicting timestamps.
-        self._powerup("p2", "steal", "p1", "2023-01-01 10:00:00")
+        self._powerup("p2", "jinx", "p1", "2023-01-01 10:00:00")
         self._guess("p1", "Alpha", "2023-01-01 09:00:00", is_correct=True)
 
         events = self.game_runner._fetch_daily_events(self.daily_question_id)

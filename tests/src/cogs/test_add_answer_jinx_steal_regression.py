@@ -1,12 +1,12 @@
 """
-Regression tests for add_answer + jinx/steal interaction.
+Regression tests for add_answer + jinx interaction.
 
 Bug: If a player guesses incorrectly and is later marked correct via /admin add_answer,
-jinx/steal targeting that player would fail saying "you'll steal points when they answer"
+jinx targeting that player would fail saying "you'll siphon points if they answer"
 instead of recognizing it as retroactive (already answered).
 
 Root cause: add_answer updates the database but doesn't sync the PowerUpManager's
-in-memory daily_state dictionary, so jinx/steal can't see the retroactive correction.
+in-memory daily_state dictionary, so jinx can't see the retroactive correction.
 
 Fix: After add_answer applies changes, sync the newly-correct players' state back to
 PowerUpManager.daily_state.
@@ -27,8 +27,8 @@ from db.database import Database
 from tests.src.core._powerup_helpers import make_config
 
 
-class TestAddAnswerJinxStealRegression(unittest.IsolatedAsyncioTestCase):
-    """Regression tests for add_answer + jinx/steal interaction."""
+class TestAddAnswerJinxRegression(unittest.IsolatedAsyncioTestCase):
+    """Regression tests for add_answer + jinx interaction."""
 
     async def asyncSetUp(self):
         """Set up mocks for bot, game, and managers."""
@@ -58,7 +58,7 @@ class TestAddAnswerJinxStealRegression(unittest.IsolatedAsyncioTestCase):
     async def test_add_answer_does_not_mutate_daily_state_in_adapter(self):
         """
         After add_answer applies changes, newly-correct players should be synced
-        to PowerUpManager.daily_state so jinx/steal recognize them as having answered.
+        to PowerUpManager.daily_state so jinx recognizes them as having answered.
         """
         # Simulate daily_state from the simulator after recalculation
         newly_correct_player_id = "target_player_123"
@@ -201,7 +201,7 @@ class TestAddAnswerJinxStealRegression(unittest.IsolatedAsyncioTestCase):
         self.ctx.interaction.followup.send.assert_called()
 
 
-class TestJinxStealAfterAddAnswer(unittest.IsolatedAsyncioTestCase):
+class TestJinxAfterAddAnswer(unittest.IsolatedAsyncioTestCase):
     """Exercise answer correction through Admin, SQLite, and live power-ups."""
 
     async def asyncSetUp(self):
@@ -233,7 +233,7 @@ class TestJinxStealAfterAddAnswer(unittest.IsolatedAsyncioTestCase):
             "target", "Target", self.daily_question_id, "Accepted spelling", False
         )
 
-        self.config = make_config(retro_steal_cost=4)
+        self.config = make_config()
         self.config.get_bool.return_value = False
         with patch("src.core.game_runner.ConfigReader", return_value=self.config):
             self.game = GameRunner(
@@ -280,19 +280,6 @@ class TestJinxStealAfterAddAnswer(unittest.IsolatedAsyncioTestCase):
         attacker_score = self.player_manager.get_player("attacker").score
 
         message = powerup_manager.jinx("attacker", "target", self.daily_question_id)
-
-        self.assertIn("already answered", message)
-        self.assertLess(self.player_manager.get_player("target").score, target_score)
-        self.assertGreater(
-            self.player_manager.get_player("attacker").score, attacker_score
-        )
-
-    async def test_steal_after_correction_is_retroactive(self):
-        powerup_manager = await self._apply_answer_correction()
-        target_score = self.player_manager.get_player("target").score
-        attacker_score = self.player_manager.get_player("attacker").score
-
-        message = powerup_manager.steal("attacker", "target", self.daily_question_id)
 
         self.assertIn("already answered", message)
         self.assertLess(self.player_manager.get_player("target").score, target_score)

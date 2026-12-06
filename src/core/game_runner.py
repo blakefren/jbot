@@ -485,7 +485,7 @@ class GameRunner:
         # 1. Fetch all events for the day
         events = self._fetch_daily_events(self.daily_question_id)
 
-        # Use the pre-hydration snapshot so that steal_preload events are replayed
+        # Use the pre-hydration snapshot so that preload events are replayed
         # with the original (pre-cost-deduction) streak.  If no snapshot exists
         # (e.g. very old session), fall back to current player state.
         snapshot = self.data_manager.get_daily_snapshot(self.daily_question_id)
@@ -633,8 +633,6 @@ class GameRunner:
         # when show_daily_bonuses=True — see leaderboard caller)
         if daily_question_id:
             emoji_jinxed = self.config.get("JBOT_EMOJI_JINXED")
-            emoji_stolen_from = self.config.get("JBOT_EMOJI_STOLEN_FROM")
-            emoji_stealing = self.config.get("JBOT_EMOJI_STEALING")
             emoji_rest = self.config.get("JBOT_EMOJI_REST")
             emoji_insured = self.config.get("JBOT_EMOJI_INSURED", "🛡️")
 
@@ -654,16 +652,6 @@ class GameRunner:
                                 result[target_id].append(emoji_jinxed)
                         else:
                             result[target_id].append(emoji_jinxed)
-                elif p_type == "steal":
-                    if show_daily_bonuses:
-                        if target_id in players_answered_correctly_today:
-                            result[user_id].append(emoji_stealing)
-                            if target_id:
-                                result[target_id].append(emoji_stolen_from)
-                    else:
-                        result[user_id].append(emoji_stealing)
-                        if target_id:
-                            result[target_id].append(emoji_stolen_from)
                 elif p_type == "rest":
                     result[user_id].append(emoji_rest)
                 elif p_type in ("insure", "insure_preload"):

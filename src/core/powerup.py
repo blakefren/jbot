@@ -1,6 +1,6 @@
 """
 POWERUP mode logic for jbot trivia game.
-Implements power-up actions: jinx, insure, and rest (steal is deprecated).
+Implements power-up actions: jinx, insure, and rest.
 """
 
 import logging
@@ -25,7 +25,7 @@ def _transactional_powerup_action(method):
     def wrapped(self, *args, **kwargs):
         state_snapshot = self.snapshot_transaction_state()
         target_id = None
-        if method.__name__ in {"jinx", "steal"}:
+        if method.__name__ == "jinx":
             target_id = kwargs.get("target_id")
             if target_id is None and len(args) >= 2:
                 target_id = args[1]
@@ -37,7 +37,7 @@ def _transactional_powerup_action(method):
         try:
             with self.data_manager.transaction():
                 result = method(self, *args, **kwargs)
-                if method.__name__ in {"jinx", "steal"}:
+                if method.__name__ == "jinx":
                     return PowerUpOutcome(str(result), public=target_was_correct)
                 if method.__name__ == "rest" and isinstance(result, tuple):
                     return RestOutcome(result[0], result[1])
@@ -71,7 +71,7 @@ INSURANCE_FRAUD_MESSAGE = (
 
 class PowerUpManager(BaseManager):
     """
-    Manages power-up actions for jbot trivia game, including jinx, steal, and rest.
+    Manages power-up actions for jbot trivia game, including jinx, insure, and rest.
     """
 
     def __init__(
@@ -95,9 +95,6 @@ class PowerUpManager(BaseManager):
         # Config-driven constants
         self.emoji_jinxed = _config.get("JBOT_EMOJI_JINXED", "🥶")
         self.emoji_insured = _config.get("JBOT_EMOJI_INSURED", "🛡️")
-        self.emoji_silenced = _config.get("JBOT_EMOJI_SILENCED", "🤐")
-        self.emoji_stolen_from = _config.get("JBOT_EMOJI_STOLEN_FROM", "💸")
-        self.emoji_stealing = _config.get("JBOT_EMOJI_STEALING", "💰")
         self.emoji_rest = _config.get("JBOT_EMOJI_REST", "😴")
         self.emoji_rest_wakeup = _config.get("JBOT_EMOJI_REST_WAKEUP", "⏰")
         self.emoji_streak = _config.get("JBOT_EMOJI_STREAK", "🔥")
@@ -169,7 +166,7 @@ class PowerUpManager(BaseManager):
     def restore_transaction_state(self, snapshot: dict[str, DailyPlayerState]) -> None:
         self._adopt_daily_state(snapshot)
 
-    def can_answer(self, player_id: str, hint_sent: bool = False) -> tuple[bool, str]:
+    def can_answer(self, player_id: str) -> tuple[bool, str]:
         """
         Check if a player is allowed to answer.
         Returns (bool, reason).
@@ -265,18 +262,9 @@ class PowerUpManager(BaseManager):
                 transition.jinx_attacker_id, transition.jinx_transfer
             )
 
-        if transition.steal_transfer > 0:
-            self.player_manager.update_score(pid, -transition.steal_transfer)
-            self.player_manager.update_score(
-                transition.steal_thief_id, transition.steal_transfer
-            )
-
         if ctx.is_correct:
             ctx.points_earned = transition.points_earned
             msg = self._format_jinx_resolution_message(pid, transition)
-            if msg:
-                messages.append(msg)
-            msg = self._format_steal_resolution_message(pid, transition)
             if msg:
                 messages.append(msg)
 
@@ -392,23 +380,6 @@ class PowerUpManager(BaseManager):
             f"({self._jinx_share_pct(player_id)}%) from <@{player_id}>."
         )
 
-    def _format_steal_resolution_message(self, player_id: str, transition) -> str:
-        """Format the public result of a shared steal resolution."""
-        thief_id = transition.steal_thief_id
-        if not thief_id:
-            return ""
-        if transition.steal_transfer == 0:
-            return (
-                f"{self.emoji_stealing} <@{thief_id}> tried to steal from "
-                f"<@{player_id}>, but there was nothing to steal!"
-            )
-        thief_state = self._get_daily_state(thief_id)
-        partial_note = " (partial steal)" if thief_state.steal_ratio < 1.0 else ""
-        return (
-            f"{self.emoji_stealing} <@{thief_id}> stole "
-            f"{transition.steal_transfer} pts from <@{player_id}>!{partial_note}"
-        )
-
     @staticmethod
     def _raise_for_rejected_powerup(transition, target_id: str) -> None:
         """Raise a player-facing error for a rejected shared power-up transition."""
@@ -426,7 +397,7 @@ class PowerUpManager(BaseManager):
         return any(
             row["user_id"] == attacker_id
             and row["target_user_id"] == victim_id
-            and row["powerup_type"] in {"jinx_preload", "steal_preload"}
+            and row["powerup_type"] == "jinx_preload"
             for row in self.data_manager.get_pending_powerups()
         )
 
@@ -436,9 +407,9 @@ class PowerUpManager(BaseManager):
         """
         Applies overnight pre-loaded powerups to the current day's daily_state.
         Called at the start of a new question day before the question is announced.
-        Streak costs for jinx_preload, insure_preload, and steal_preload are
-        re-validated and deducted here at hydration; invalid or conflicting
-        preload rows are logged and discarded so question setup never aborts.
+        Streak costs for jinx_preload and insure_preload are re-validated and
+        deducted here at hydration; invalid or conflicting preload rows are
+        logged and discarded so question setup never aborts.
         """
         if not isinstance(question_id, int) or question_id <= 0:
             logging.warning(
@@ -566,64 +537,6 @@ class PowerUpManager(BaseManager):
                     "[Hydration] Overnight insure applied: %s (-%d streak)",
                     attacker_id,
                     transition.streak_deducted,
-                )
-            elif ptype == "steal_preload":
-                target = (
-                    self.player_manager.get_player(target_id) if target_id else None
-                )
-                if not target or attacker_id == target_id:
-                    logging.warning(
-                        "[Hydration] Dropping overnight steal for %s -> %s: invalid target.",
-                        attacker_id,
-                        target_id,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                if self._get_daily_state(target_id).steal_attempt_by:
-                    logging.warning(
-                        "[Hydration] Dropping overnight steal for %s -> %s: target already targeted.",
-                        attacker_id,
-                        target_id,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                if initial_streak < 1:
-                    logging.warning(
-                        "[Hydration] Dropping overnight steal for %s: streak %d < 1.",
-                        attacker_id,
-                        initial_streak,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                transition = self._reduce_powerup(
-                    PowerUpEvent(
-                        timestamp=None,
-                        user_id=attacker_id,
-                        powerup_type=ptype,
-                        target_user_id=target_id,
-                    ),
-                    initial_streak=initial_streak,
-                )
-                if transition.rejection_reason:
-                    logging.warning(
-                        "[Hydration] Dropping overnight steal for %s -> %s: %s",
-                        attacker_id,
-                        target_id,
-                        transition.rejection_reason,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                self.data_manager.promote_pending_powerup(usage_id, question_id)
-                streak_deducted = transition.streak_deducted
-                if streak_deducted > 0:
-                    self.player_manager.set_streak(
-                        attacker_id, initial_streak - streak_deducted
-                    )
-                logging.info(
-                    "[Hydration] Overnight steal applied: %s \u2192 %s (-%d streak)",
-                    attacker_id,
-                    target_id,
-                    streak_deducted,
                 )
 
     @serialize_game_action
@@ -849,179 +762,6 @@ class PowerUpManager(BaseManager):
 
     @serialize_game_action
     @_transactional_powerup_action
-    def steal(self, thief_id: str, target_id: str, question_id: int = None) -> str:
-        """
-        Steal points from another player.
-
-        Overnight (question_id is None): pre-loads the steal for the next question day;
-        streak cost deducted immediately.
-        Daytime normal: streak cost deducted, bonuses stolen when target answers.
-        Daytime retroactive (target already answered): higher streak cost
-        (retro_steal_streak_cost), bonuses transferred immediately.
-        """
-        thief = self.player_manager.get_player(thief_id)
-        target = self.player_manager.get_player(target_id)
-
-        if not thief or not target:
-            raise PowerUpError("Invalid player(s).")
-
-        if thief_id == target_id:
-            raise PowerUpError("You cannot target yourself.")
-
-        current_streak = thief.answer_streak if thief else 0
-
-        if question_id is None:
-            # --- Overnight pre-load path ---
-            if self.data_manager.get_pending_powerup(thief_id):
-                raise PowerUpError("You already have a powerup queued for tomorrow.")
-            if self.data_manager.get_pending_powerup_for_target(
-                target_id, "steal_preload"
-            ):
-                raise PowerUpError(
-                    f"<@{target_id}> is already being targeted for theft!"
-                )
-
-            if current_streak == 0:
-                raise PowerUpError(
-                    "You don't have any streak days to sacrifice. "
-                    "Keep your streak going before stealing!"
-                )
-
-            # Apply steal state immediately for retaliation blocking logic.
-            # Engine sets: thief.steal_ratio, thief.stealing_from, thief.streak_delta,
-            # target.attacked_by, target.steal_attempt_by
-            transition = self._reduce_powerup(
-                PowerUpEvent(
-                    timestamp=None,
-                    user_id=thief_id,
-                    powerup_type="steal_preload",
-                    target_user_id=target_id,
-                ),
-                initial_streak=current_streak,
-            )
-            self._raise_for_rejected_powerup(transition, target_id)
-            steal_cost = self.reducer.steal_streak_cost
-            actual_lost = min(steal_cost, current_streak)
-            self.data_manager.log_powerup_usage(
-                thief_id, "steal_preload", target_id, None
-            )
-            if current_streak < steal_cost:
-                return (
-                    f"{self.emoji_stealing} Partial steal queued! You only have "
-                    f"{current_streak}/{steal_cost} streak days toward the cost — "
-                    f"will sacrifice all {actual_lost} for a partial steal when the question drops."
-                )
-            return (
-                f"{self.emoji_stealing} You've queued a steal for tomorrow! "
-                f"Will sacrifice {actual_lost} streak days when the question drops. "
-                f"If they answer correctly, you'll steal their bonuses."
-            )
-
-        # --- Daytime path ---
-        thief_state = self._get_daily_state(thief_id)
-        is_late_day = self._has_answered_today(thief_id)
-        if thief_state.attack_powerup_used_today:
-            raise PowerUpError(COMBAT_USED_MESSAGE)
-
-        target_state = self._get_daily_state(target_id)
-
-        if target_state.is_resting:
-            raise PowerUpError(
-                f"<@{target_id}> is resting today — you can't steal from a resting player!"
-            )
-
-        if target_state.steal_attempt_by:
-            raise PowerUpError(f"<@{target_id}> is already being targeted for theft!")
-
-        if current_streak == 0:
-            raise PowerUpError(
-                "You don't have any streak days to sacrifice. "
-                "Keep your streak going before stealing!"
-            )
-
-        # The engine expects the pre-answer streak (it adds +1 internally for late-day).
-        # When the thief has already answered today, subtract the +1 that was just earned.
-        engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
-
-        if target_state.is_correct:
-            # --- Retroactive: target already answered — higher cost, immediate resolution ---
-            # Engine: sets state flags, streak_delta, bonus recalc (if late-day), score transfer.
-            transition = self._reduce_powerup(
-                PowerUpEvent(
-                    timestamp=None,
-                    user_id=thief_id,
-                    powerup_type="steal",
-                    target_user_id=target_id,
-                ),
-                initial_streak=engine_streak,
-            )
-            self._raise_for_rejected_powerup(transition, target_id)
-            self.data_manager.log_powerup_usage(
-                thief_id, "steal", target_id, question_id
-            )
-            deducted = transition.streak_deducted
-            stealable_amount = transition.steal_transfer
-            bonus_delta = transition.steal_bonus_delta
-            new_streak = max(0, current_streak - deducted)
-            actual_lost = deducted
-            is_partial = current_streak < self.reducer.retro_steal_streak_cost
-            self.player_manager.set_streak(thief_id, new_streak)
-            if is_late_day and bonus_delta != 0:
-                self.player_manager.update_score(thief_id, bonus_delta)
-            if stealable_amount == 0:
-                return (
-                    f"<@{thief_id}> {self.emoji_stealing} You sacrificed {actual_lost} streak days "
-                    f"to rob <@{target_id}>, but there was nothing to steal!"
-                )
-            self.player_manager.update_score(target_id, -stealable_amount)
-            self.player_manager.update_score(thief_id, stealable_amount)
-            if is_partial:
-                return (
-                    f"<@{thief_id}> {self.emoji_stealing} <@{target_id}> already answered! "
-                    f"You only had {actual_lost}/{self.reducer.retro_steal_streak_cost} streak days — "
-                    f"partial steal: swiped {stealable_amount} pts!"
-                )
-            return (
-                f"<@{thief_id}> {self.emoji_stealing} <@{target_id}> already answered! "
-                f"You paid {actual_lost} streak days and instantly swiped "
-                f"{stealable_amount} pts!"
-            )
-
-        # --- Normal / forward daytime path ---
-        # Engine: sets state flags, streak_delta, bonus recalc (if late-day).
-        transition = self._reduce_powerup(
-            PowerUpEvent(
-                timestamp=None,
-                user_id=thief_id,
-                powerup_type="steal",
-                target_user_id=target_id,
-            ),
-            initial_streak=engine_streak,
-        )
-        self._raise_for_rejected_powerup(transition, target_id)
-        self.data_manager.log_powerup_usage(thief_id, "steal", target_id, question_id)
-        deducted = transition.streak_deducted
-        bonus_delta = transition.steal_bonus_delta
-        new_streak = max(0, current_streak - deducted)
-        actual_lost = deducted
-        is_partial = current_streak < self.reducer.steal_streak_cost
-        self.player_manager.set_streak(thief_id, new_streak)
-        if is_late_day and bonus_delta != 0:
-            self.player_manager.update_score(thief_id, bonus_delta)
-        if is_partial:
-            return (
-                f"{self.emoji_stealing} Partial steal! You only had "
-                f"{actual_lost}/{self.reducer.steal_streak_cost} streak days — "
-                f"sacrificing all {actual_lost} to steal a proportional share of "
-                f"<@{target_id}>'s bonuses if they answer correctly."
-            )
-        return (
-            f"{self.emoji_stealing} You sacrificed {actual_lost} streak days "
-            f"to rob <@{target_id}>! If they answer correctly, you'll steal their bonuses."
-        )
-
-    @serialize_game_action
-    @_transactional_powerup_action
     def rest(
         self, player_id: str, question_id: int, question_answer: str
     ) -> tuple[str, str]:
@@ -1064,7 +804,6 @@ class PowerUpManager(BaseManager):
             rest_rank_fraction=self._rest_rank_fraction(player_id),
         )
         whiffed_jinx_id = transition.whiffed_jinx_id
-        whiffed_steal_id = transition.whiffed_steal_id
         self.data_manager.log_powerup_usage(player_id, "rest", None, question_id)
 
         # Increment pending rest multiplier (stacking)
@@ -1084,12 +823,6 @@ class PowerUpManager(BaseManager):
         if whiffed_jinx_id:
             whiff_parts.append(
                 f"{self.emoji_jinxed} <@{whiffed_jinx_id}>'s Jinx had no effect — <@{player_id}> is resting!"
-            )
-        if whiffed_steal_id:
-            whiff_parts.append(
-                f"{self.emoji_stealing} <@{whiffed_steal_id}>'s steal whiffed — "
-                f"<@{player_id}> has nothing to steal while resting "
-                f"(but the streak reset still stands)!"
             )
 
         public_parts = [
@@ -1136,10 +869,8 @@ class PowerUpManager(BaseManager):
             for row in self.data_manager.get_pending_powerups():
                 if row["powerup_type"] == "jinx_preload" and row["target_user_id"]:
                     pending_jinxed_targets.add(str(row["target_user_id"]))
-                if row["powerup_type"] in {"jinx_preload", "steal_preload"} and str(
-                    row["target_user_id"]
-                ) == str(attacker_id):
-                    pending_attackers_of_me.add(str(row["user_id"]))
+                    if str(row["target_user_id"]) == str(attacker_id):
+                        pending_attackers_of_me.add(str(row["user_id"]))
 
         valid_targets = []
 
@@ -1164,62 +895,6 @@ class PowerUpManager(BaseManager):
                     self.daily_state, attacker_id, player_id
                 )
                 or player_id in pending_attackers_of_me
-            ):
-                continue
-
-            # Add to valid targets (include score for sorting)
-            valid_targets.append((player_id, player_obj.name, player_obj.season_score))
-
-        # Sort by score descending (highest score first = top ranked)
-        valid_targets.sort(key=lambda x: x[2], reverse=True)
-
-        # Return just (player_id, player_name) tuples without the score
-        return [(pid, name) for pid, name, _ in valid_targets]
-
-    def get_valid_steal_targets(
-        self, thief_id: str, question_id: int = None
-    ) -> list[tuple[str, str]]:
-        """
-        Get a list of valid players who can be stolen from by the thief.
-
-        Returns a list of (player_id, player_name) tuples for eligible targets,
-        sorted by score descending (highest score/top-ranked player first).
-
-        Filters out:
-        - The thief themselves
-        - Players already targeted for steal
-        - Resting players
-        - Players the thief has been attacked by (retaliation block)
-
-        Args:
-            thief_id: The player attempting to steal
-            question_id: The active question ID (used for preload checks)
-
-        Returns:
-            List of (player_id, player_name) tuples sorted by score descending
-        """
-        all_players = self.player_manager.get_all_players()
-        thief_state = self._get_daily_state(thief_id)
-        valid_targets = []
-
-        for player_id, player_obj in all_players.items():
-            # Skip self
-            if player_id == thief_id:
-                continue
-
-            target_state = self._get_daily_state(player_id)
-
-            # Skip players already targeted for steal
-            if target_state.steal_attempt_by:
-                continue
-
-            # Skip resting players
-            if target_state.is_resting:
-                continue
-
-            # Skip if thief has been attacked by target (retaliation block)
-            if self.reducer.is_retaliation_blocked(
-                self.daily_state, thief_id, player_id
             ):
                 continue
 

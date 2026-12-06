@@ -185,27 +185,6 @@ class TestScoreCalculator(unittest.TestCase):
         # Expected keys: try_1, first_try, before_hint, fastest_1, fastest, streak
         self.assertEqual(len(bonuses), 6)
 
-    def test_stealable_amount(self):
-        bonuses = {
-            "try_1": 20,
-            "first_try": 20,
-            "fastest_1": 10,
-            "fastest": 10,
-            "before_hint": 10,
-        }
-        stealable = self.calculator.pop_stealable_bonuses(bonuses)
-        # All bonuses stealable except streak; alias keys (first_try, fastest) excluded
-        # to avoid double-counting: try_1 (20) + fastest_1 (10) + before_hint (10) = 40
-        self.assertEqual(stealable, 40)
-        # All stealable keys should be removed from the dict
-        self.assertEqual(bonuses, {})
-
-    def test_stealable_legacy(self):
-        bonuses = {"first_place": 10}
-        stealable = self.calculator.pop_stealable_bonuses(bonuses)
-        self.assertEqual(stealable, 10)
-        self.assertEqual(bonuses, {})
-
     def test_crowd_wisdom_multiplier_x1(self):
         self.assertEqual(self.calculator.get_crowd_wisdom_multiplier(1, 5), 1.0)
 

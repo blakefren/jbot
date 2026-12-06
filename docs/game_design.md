@@ -40,7 +40,7 @@ All gameplay happens in a single public channel by design. Players see each othe
 
 ### 6. Fun for players who are bad at trivia
 
-Speed and knowledge aren't everything. The fastest, most knowledgeable players are also the biggest targets for power-ups — their large streaks and bonuses make them attractive marks for steal and jinx. The hint is designed to get players one step away from the right answer, not just to confirm they already know it. Season resets level the playing field periodically, giving less consistent or frankly weaker trivia players a fresh shot at the top. A player doesn't need to be brilliant to be competitive; they need to be consistent and strategic.
+Speed and knowledge aren't everything. The fastest, most knowledgeable players are also the biggest targets for power-ups — their large streaks and bonuses make them attractive marks for jinx. The hint is designed to get players one step away from the right answer, not just to confirm they already know it. Season resets level the playing field periodically, giving less consistent or frankly weaker trivia players a fresh shot at the top. A player doesn't need to be brilliant to be competitive; they need to be consistent and strategic.
 
 ### 7. Power-ups have meaningful costs
 
@@ -48,11 +48,11 @@ All power-ups require the player to give something up. Rest freezes your streak 
 
 ### 8. Attacking players take on risk
 
-Jinx and steal can fail or produce nothing — if the target never answers, or answers with no stealable bonuses, the attacker still paid their cost. This is by design: forward attacks (used before the target has answered) are cheaper precisely *because* they carry this risk.
+Jinx can whiff — if the target never answers or rests, the attacker still paid upfront streak days (recovering only the whiff refund at end of day). This keeps forward jinxes a genuine risk-reward call.
 
 ### 9. Transparency over secrecy for effects
 
-When a power-up takes effect — a jinx transfers a bonus, a steal completes, a rest cancels an attack — the outcome is announced publicly. Everyone sees what happened, even if they don't know who launched the attack. This keeps the game feel fair and legible.
+When a power-up takes effect — a jinx transfers points, a rest cancels an attack — the outcome is announced publicly. Everyone sees what happened, even if they don't know who launched the attack. This keeps the game feel fair and legible.
 
 ### 10. Retroactive corrections don't distort history
 
@@ -101,7 +101,7 @@ A streak counts consecutive days with at least one correct answer. Missing a day
 Streaks play multiple roles simultaneously:
 
 - **Scoring multiplier**: The uncapped streak bonus adds points every day.
-- **Power-up currency**: Jinx (2 days) and Insure (1 day) — as well as legacy Steal — spend streak days directly.
+- **Power-up currency**: Jinx (2 days) and Insure (1 day) spend streak days directly.
 - **Attack surface**: High-scoring and long-streak players earn larger daily totals, making them lucrative jinx targets (25% siphon of non-rest earned score).
 - **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, jinx-immune multiplier on their next solve.
 
@@ -111,7 +111,7 @@ This multi-role tension is intentional: growing a streak is good, but large stre
 
 ## Power-Ups
 
-Each player has **one combat power-up per day** (jinx or insure; steal is hidden pending removal). **Rest is independent** and does not count toward this limit — a player can rest and use a combat power-up on the same day. Combat power-ups are not rechargeable mid-day; using one locks the player out of the others for the rest of that day.
+Each player has **one combat power-up per day** (jinx or insure). **Rest is independent** and does not count toward this limit — a player can rest and use a combat power-up on the same day. Combat power-ups are not rechargeable mid-day; using one locks the player out of the others for the rest of that day.
 
 See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specification.
 
@@ -119,7 +119,7 @@ See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specifica
 
 Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your next correct answer, then reset. Today's answer is privately revealed to you.
 
-Rest also acts as a **shield**: any pending incoming jinx or steal against you is cancelled when you rest. Legacy steal's streak cost is forfeit; a whiffed jinx refunds `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at end of day unless the attacker's own streak resets.
+Rest also acts as a **shield**: any pending incoming jinx against you is cancelled when you rest, and the attacker receives `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at end of day unless the attacker's own streak resets.
 
 Design intent: Rest gives players control over their streak and provides a strategic option to bank jinx-immune multipliers for high-value questions.
 
@@ -137,21 +137,6 @@ Pay `JBOT_INSURE_STREAK_COST` (default 1) streak day for protection that settles
 - **If never jinxed** and the player solves the question, they receive a flat `JBOT_INSURE_UNATTACKED_BONUS` (default 15) points at end of day before Crowd Wisdom runs (so Crowd Wisdom multiplies it). No bonus on a miss or rest.
 
 Buying insurance after being jinxed is rejected ("insurance fraud"), and resting players cannot buy insurance (`rest -> insure` is blocked). Insure replies are private, so attackers can't see who is covered. It can also be preloaded overnight.
-
-### 💰 Steal *(hidden pending removal)*
-
-Pay streak days to receive the target's non-streak bonuses (try bonus, before-hint, fastest-answer bonuses, rest multiplier bonus).
-
-Steal costs more streak days when used after the target has already answered (retroactive). If the thief doesn't have enough streak days to cover the full cost, they pay all they have and receive a proportional fraction of the stolen bonuses.
-
-### Timing Asymmetry
-
-Both jinx and steal distinguish between **forward** (target hasn't answered) and **retroactive** (target already answered) use:
-
-- **Forward**: Cheaper cost, but no guarantee the target answers or earns bonuses. Higher risk, higher ceiling.
-- **Retroactive**: Higher cost, but the outcome is known. Lower risk, lower ceiling.
-
-This asymmetry creates interesting timing decisions for both attackers and potential targets.
 
 ---
 

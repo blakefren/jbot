@@ -17,8 +17,6 @@ from src.core.player_manager import PlayerManager
 
 
 def make_config(
-    steal_cost=3,
-    retro_steal_cost=5,
     jinx_share_ratio=0.25,
     jinx_streak_cost=2,
     jinx_whiff_refund=1,
@@ -34,8 +32,6 @@ def make_config(
     cfg.is_seasons_enabled.return_value = seasons_enabled
 
     values = {
-        "JBOT_STEAL_STREAK_COST": str(steal_cost),
-        "JBOT_RETRO_STEAL_STREAK_COST": str(retro_steal_cost),
         "JBOT_JINX_SHARE_RATIO": str(jinx_share_ratio),
         "JBOT_JINX_STREAK_COST": str(jinx_streak_cost),
         "JBOT_JINX_WHIFF_REFUND": str(jinx_whiff_refund),
@@ -59,9 +55,6 @@ def make_config(
         "JBOT_EMOJI_STREAK": "🔥",
         "JBOT_EMOJI_BEFORE_HINT": "🧠",
         "JBOT_EMOJI_JINXED": "🥶",
-        "JBOT_EMOJI_SILENCED": "🤐",
-        "JBOT_EMOJI_STOLEN_FROM": "💸",
-        "JBOT_EMOJI_STEALING": "💰",
         "JBOT_EMOJI_REST": "😴",
         "JBOT_EMOJI_INSURED": "🛡️",
         "JBOT_EMOJI_REST_WAKEUP": "⏰",

@@ -22,7 +22,7 @@ class TestVerifyDailyPlay(unittest.TestCase):
         )
 
         # ConfigReader reads .env, so a config double stands in for it.
-        self.config = make_config(steal_cost=2, retro_steal_cost=4)
+        self.config = make_config()
         self.config.is_seasons_enabled.return_value = False
         # The question selector wraps datasets/Gemini and is unused by verification.
         with patch("src.core.game_runner.ConfigReader", return_value=self.config):

@@ -1,7 +1,7 @@
 # Power-Up & Streak Economy Overhaul Plan
 
-**Status**: Core gameplay, settlement ordering, preload hardening, and docs complete; `steal` removal and `insure` simulation queued for follow-up
-**Last Reviewed**: December 3, 2026
+**Status**: Core gameplay, settlement ordering, preload hardening, `steal` removal, and docs complete; `insure` simulation queued for follow-up
+**Last Reviewed**: December 5, 2026
 
 ---
 
@@ -10,7 +10,7 @@
 Overhaul `jbot`'s streak and power-up economy so streaks act as both the primary long-term scoring engine and the shared currency for offensive and defensive plays:
 
 1. **Uncap streak bonuses** (`+5/day` starting at day 2, `JBOT_BONUS_STREAK_CAP=999`).
-2. **Retire `steal`** from player-facing commands and quick actions (full code removal queued next).
+2. **Retire `steal`** completely across commands, quick actions, engine, replay, simulation, config, tests, and docs.
 3. **Move `jinx` to a streak-cost model** (`2` streak days up front, `25%` siphon of non-rest earned score, no self-silence, no wrong-guess penalties, `+1` streak-day refund on whiff).
 4. **Introduce `insure`** (`1` streak day up front; halves incoming jinx theft from `25%` to `12.5%`, or pays a `+15` end-of-day bonus before Crowd Wisdom if unattacked and correct; blocked after being jinxed or while resting).
 5. **Strengthen `rest` as a catch-up valve** (rank-scaled multiplier from `+0.1` in 1st place to `+0.5` in last place; rest bonus points are immune to jinx).
@@ -25,7 +25,7 @@ Overhaul `jbot`'s streak and power-up economy so streaks act as both the primary
 - [x] Added rank-scaled rest config (`JBOT_REST_MULTIPLIER=0.1`, `JBOT_REST_MULTIPLIER_BOTTOM=0.5`).
 - [x] Added streak-cost jinx config (`JBOT_JINX_STREAK_COST=2`, `JBOT_JINX_WHIFF_REFUND=1`, `JBOT_JINX_SHARE_RATIO=0.25`).
 - [x] Added insurance config (`JBOT_INSURE_STREAK_COST=1`, `JBOT_INSURE_JINX_MITIGATION=0.5`, `JBOT_INSURE_UNATTACKED_BONUS=15`, `JBOT_EMOJI_INSURED="🛡️"`).
-- [x] Removed `JBOT_STEAL_STREAK_COST`, `JBOT_RETRO_STEAL_STREAK_COST`, and `JBOT_JINX_WRONG_GUESS_PENALTY`.
+- [x] Removed `JBOT_STEAL_STREAK_COST`, `JBOT_RETRO_STEAL_STREAK_COST`, `JBOT_JINX_WRONG_GUESS_PENALTY`, `JBOT_EMOJI_SILENCED`, `JBOT_EMOJI_STEALING`, and `JBOT_EMOJI_STOLEN_FROM`.
 
 ### Core Engine, Live Orchestration, & Replay (`src/core/`)
 
@@ -55,30 +55,20 @@ Overhaul `jbot`'s streak and power-up economy so streaks act as both the primary
 - [x] `scripts/simulate_powerups.py`: Fixed double-counted `pending_rest_multiplier` bonus (now calculated solely by `DailyGameSimulator`), fixed end-of-day expiration of stale rest multipliers for zero-event players, fixed type annotations, and fixed the `"perfect_one"` reporting bucket.
 - [x] Documentation & agent skills updated for `jinx` and `insure`: `docs/player_guide.md`, `docs/powerup_mechanics.md`, `docs/game_design.md`, `docs/gateway_feature_plan.md`, `README.md`, and `.agents/skills/powerup-change/SKILL.md`.
 
+### `steal` & Legacy Silence Cleanup
+
+- [x] Removed `steal` and `steal_preload` across `DailyPlayerState`, `ScoreCalculator.pop_stealable_bonuses()`, `DailyGameReducer`, `PowerUpManager`, `DataManager`, `GameRunner._build_daily_badges()`, `StealSelectView` (`quick_actions.py`), `scripts/simulate_powerups.py`, tests, docs, and skills.
+- [x] Cleaned up legacy jinx-silence leftovers: renamed `JinxedError` to `CannotAnswerError`, removed unused `hint_sent` parameter on `PowerUpManager.can_answer()`, replaced `JBOT_EMOJI_SILENCED` on resting-block messages with `JBOT_EMOJI_REST`, and removed unused emoji keys from `.env.template`.
+
 ---
 
 ## Remaining Follow-Up Work
 
-### Follow-Up 1 — `steal` & Legacy Silence Cleanup
-
-`steal` is hidden from `/power` and `GameActionView`, with legacy engine/test/doc references still present pending cleanup.
-
-- **Decision to confirm before deleting reducer paths**:
-  - **Option A (Full removal)**: Remove `steal` everywhere (`PowerUpManager`, `DailyGameReducer`, `ScoreCalculator.pop_stealable_bonuses`, `DailyPlayerState`, `GameRunner._build_daily_badges`, `DataManager` preload lists, `quick_actions.py`, `.env.template`, docs, and `tests/`).
-  - **Option B (Keep historical replay only)**: Keep `steal` branches in `DailyGameReducer` / `DailyGameSimulator` for historical `powerup_usage` rows, and delete all unreachable live-play `steal` code.
-- **Checklist**:
-  - [ ] Delete `PowerUpManager.steal()`, `get_valid_steal_targets()`, `_format_steal_resolution_message()`, and `steal_preload` hydration in `src/core/powerup.py`.
-  - [ ] Delete unused `StealSelectView` in `src/cogs/quick_actions.py` and its tests/imports.
-  - [ ] Clean up legacy jinx-silence leftovers: rename `JinxedError` in `src/core/guess_handler.py` (now only raised when resting), remove unused `hint_sent` param from `PowerUpManager.can_answer()`, replace `JBOT_EMOJI_SILENCED` (`🤐`) on resting-block messages with `JBOT_EMOJI_REST`, and prune unused emoji keys (`JBOT_EMOJI_SILENCED`, `JBOT_EMOJI_STEALING`, `JBOT_EMOJI_STOLEN_FROM`) from `.env.template` as appropriate.
-  - [ ] Remove (or archive under Option B) `## STEAL` sections and `steal` rows in `docs/powerup_mechanics.md`, `docs/game_design.md`, and `tests/`.
-
----
-
-### Follow-Up 2 — Add `insure` Strategy to Simulation & Notebook (`scripts/`)
+### Follow-Up — Add `insure` Strategy to Simulation & Notebook (`scripts/`)
 
 - **Where**: `scripts/simulate_powerups.py`, `scripts/simulate_powerups_viz.ipynb`
 - **Checklist**:
-  - [ ] Replace `Thief` / `"steal"` strategies with `Insurer` / `"insure"` in `ProceduralStrategy` and `Random`.
+  - [ ] Add `Insurer` / `"insure"` strategies to `ProceduralStrategy` and `Random`.
   - [ ] Extend `AdaptiveStrategy` to compare expected net value of `jinx` vs. `insure` (accounting for incoming jinx probability, `50%` mitigation, and `+15` unattacked payout × expected Crowd Wisdom) vs. holding streak.
   - [ ] Update `daily_records` and `scripts/simulate_powerups_viz.ipynb` palettes/charts from `steal` to `insure`, and run a 28-day balance check.
 

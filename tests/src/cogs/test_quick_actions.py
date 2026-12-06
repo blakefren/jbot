@@ -15,7 +15,6 @@ from src.cogs.quick_actions import (
     RefundSelectView,
     RestConfirmationView,
     SkipConfirmationView,
-    StealSelectView,
 )
 from src.core.powerup import (
     COMBAT_USED_MESSAGE,
@@ -373,9 +372,6 @@ class TestQuickActionPowerupCallbacks(QuickActionTestCase):
     def _jinx_select(self, *values):
         return self._select(JinxSelectView, "jinx_string_select", *values)
 
-    def _steal_select(self, *values):
-        return self._select(StealSelectView, "steal_string_select", *values)
-
     async def test_jinx_select_runs_real_forward_jinx(self):
         view = JinxSelectView(self.bot, "attacker")
         select = find_child(view, "jinx_string_select")
@@ -402,36 +398,6 @@ class TestQuickActionPowerupCallbacks(QuickActionTestCase):
         )
         self.assertGreater(self.player_manager.get_player("attacker").score, 0)
         self.assertLess(self.player_manager.get_player("target").score, target_score)
-
-    async def test_steal_select_runs_real_forward_steal(self):
-        view = StealSelectView(self.bot, "attacker")
-        select = find_child(view, "steal_string_select")
-        self.assertIn("target", [option.value for option in select.options])
-        select._values = ["target"]
-        interaction = make_interaction("attacker")
-
-        await select.callback(interaction)
-
-        self.assertEqual(
-            self.powerups.daily_state["target"].steal_attempt_by, "attacker"
-        )
-        interaction.edit_original_response.assert_awaited_once()
-        self.assertEqual(self._usages(), [("attacker", "steal", "target")])
-
-    async def test_steal_select_publishes_retroactive_result(self):
-        self.game.handle_guess("target", "Target", "Answer")
-        target_score = self.player_manager.get_player("target").score
-        interaction = make_interaction("attacker")
-
-        await self._steal_select("target").callback(interaction)
-
-        interaction.channel.send.assert_awaited_once()
-        interaction.edit_original_response.assert_awaited_once_with(
-            content="✅ Done.", view=None
-        )
-        self.assertGreater(self.player_manager.get_player("attacker").score, 0)
-        self.assertLess(self.player_manager.get_player("target").score, target_score)
-        self.assertLess(self.player_manager.get_player("attacker").answer_streak, 8)
 
     async def test_jinx_select_rejects_empty_selection(self):
         interaction = make_interaction("attacker")

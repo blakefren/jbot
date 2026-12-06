@@ -11,7 +11,7 @@ class DailyPlayerState:
 
     # Scoring & Progress
     score_earned: int = 0
-    score_stolen: int = 0  # Points stolen from other players (via steal power-up)
+    score_stolen: int = 0  # Points siphoned from other players (via jinx)
     streak_delta: int = 0
     is_correct: bool = False
     guesses_count: int = 0
@@ -23,26 +23,17 @@ class DailyPlayerState:
 
     # Power-up: Attack (Incoming)
     jinxed_by: str | None = None  # User ID
-    steal_attempt_by: str | None = None  # User ID
     attacked_by: set[str] = field(
         default_factory=set
     )  # User IDs that have attacked this player today (for retaliation blocking)
 
     # Power-up: Attack (Outgoing)
     jinx_target: str | None = None  # User ID jinxed today; stays set for the whole day
-    stealing_from: str | None = None  # User ID
-    steal_ratio: float = (
-        1.0  # Fraction of stealable bonuses the thief receives (≤1.0 when partial)
-    )
 
     @property
     def attack_powerup_used_today(self) -> bool:
         """
-        Determines if the daily combat power-up (jinx, steal or insure) was used.
+        Determines if the daily combat power-up (jinx or insure) was used.
         Rest is tracked separately and does not count here.
         """
-        return (
-            self.is_insured
-            or self.stealing_from is not None
-            or self.jinx_target is not None
-        )
+        return self.is_insured or self.jinx_target is not None

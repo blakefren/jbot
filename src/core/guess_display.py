@@ -14,7 +14,10 @@ def process_guess(
 ) -> GuessOutcome:
     """Submit a guess and build the shared private/public confirmation outcome."""
     from src.cfg.main import ConfigReader
-    from src.core.guess_handler import AlreadyAnsweredCorrectlyError, JinxedError
+    from src.core.guess_handler import (
+        AlreadyAnsweredCorrectlyError,
+        CannotAnswerError,
+    )
 
     if not game.daily_q:
         return GuessOutcome("There is no active question.")
@@ -25,9 +28,9 @@ def process_guess(
         )
     except AlreadyAnsweredCorrectlyError:
         return GuessOutcome("You already solved today.")
-    except JinxedError as exc:
-        emoji_silenced = ConfigReader().get("JBOT_EMOJI_SILENCED", "🤐")
-        return GuessOutcome(f"{emoji_silenced} {exc.message}")
+    except CannotAnswerError as exc:
+        emoji_rest = ConfigReader().get("JBOT_EMOJI_REST", "😴")
+        return GuessOutcome(f"{emoji_rest} {exc.message}")
     except Exception:
         return GuessOutcome(
             "An error occurred while processing your answer. Please try again later.",

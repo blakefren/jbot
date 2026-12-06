@@ -32,9 +32,6 @@ class TestDailyGameSimulatorAdditions(unittest.TestCase):
                 "JBOT_EMOJI_STREAK": "🔥",
                 "JBOT_REINFORCE_COST": 25,
                 "JBOT_EMOJI_JINXED": "🥶",
-                "JBOT_EMOJI_SILENCED": "🤐",
-                "JBOT_EMOJI_STOLEN_FROM": "💸",
-                "JBOT_EMOJI_STEALING": "💰",
                 "JBOT_EMOJI_REST": "😴",
             }
             return vals.get(key, default)

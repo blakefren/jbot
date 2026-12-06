@@ -10,13 +10,10 @@ Tests are organised by feature area so each class has a single, clear concern:
     TestRestBehavior              - REST: freeze streak, multiplier, cancel attacks
     TestJinxBehavior              - JINX mechanics: streak cost, share, no silence
     TestInsureBehavior            - INSURE: streak cost, jinx mitigation, fraud guard
-    TestStealBehavior             - STEAL forward (early-attacker) mechanics
     TestGuards                    - Blocking rules: one per day, invalid players,
                                     duplicate targets, overnight vs. active question
     TestCanAnswer                 - Answer gating (resting only)
     TestDailyStateManagement      - State reset and simulator-state restore
-    TestStealEnforcementAndScaling - Zero-streak rejection and partial-steal scaling
-                                     (owns its own fixture with different players)
 """
 
 import unittest
@@ -101,13 +98,6 @@ class TestRestBehavior(_PowerUpManagerTests):
         can_answer, reason = self.manager.can_answer("1")
         self.assertFalse(can_answer)
         self.assertIn("resting", reason)
-
-    def test_rest_cancels_incoming_steal(self):
-        """Rest cancels a pending steal; steal_attempt_by is cleared."""
-        self.manager._get_daily_state("2").steal_attempt_by = "1"
-        public_msg, _ = self.manager.rest("2", self.qid, "Ans")
-        self.assertIn("whiffed", public_msg)
-        self.assertIsNone(self.manager._get_daily_state("2").steal_attempt_by)
 
     def test_rest_cancels_incoming_jinx(self):
         """Rest cancels a pending jinx; jinxed_by is cleared."""
@@ -213,13 +203,6 @@ class TestRestBehavior(_PowerUpManagerTests):
         self.assertIsNone(self.manager._get_daily_state("2").jinxed_by)
         self.assertEqual(self.players["1"].answer_streak, 1)
         self.assertEqual(self.manager._get_daily_state("1").jinx_target, "2")
-
-    def test_rest_steal_cost_not_refunded(self):
-        """When a steal is cancelled by the target resting, the thief's streak is not restored."""
-        self.manager.steal("1", "2", self.qid)
-        post_steal_streak = self.players["1"].answer_streak
-        self.manager.rest("2", self.qid, "Ans")
-        self.assertEqual(self.players["1"].answer_streak, post_steal_streak)
 
 
 # ---------------------------------------------------------------------------
@@ -615,63 +598,6 @@ class TestInsureBehavior(_PowerUpManagerTests):
 
 
 # ---------------------------------------------------------------------------
-# STEAL
-# ---------------------------------------------------------------------------
-
-
-class TestStealBehavior(_PowerUpManagerTests):
-    """STEAL forward mechanics: deduct streak upfront, transfer non-streak bonuses on answer."""
-
-    def test_steal_deducts_streak_immediately(self):
-        """Steal immediately deducts streak days from the thief."""
-        self.manager.steal("1", "2", self.qid)
-        expected = max(0, 3 - self.manager.reducer.steal_streak_cost)
-        self.assertEqual(self.players["1"].answer_streak, expected)
-        self.assertEqual(self.stack.usages(), [("1", "steal", "2", self.qid)])
-
-    def test_steal_forward_target_never_answers(self):
-        """Forward steal: target never answers. Thief's streak is deducted; no bonuses transferred."""
-        self.manager.steal("1", "2", self.qid)
-        expected_streak = max(0, 3 - self.manager.reducer.steal_streak_cost)
-        self.assertEqual(self.players["1"].answer_streak, expected_streak)
-        # Target never answers - no score changes for either player
-        self.assertEqual(self.players["1"].score, 100)
-        self.assertEqual(self.players["2"].score, 100)
-
-    def test_steal_transfers_bonuses_on_target_answer(self):
-        """Non-streak bonuses are transferred to the thief when the target answers correctly."""
-        self.manager.steal("1", "2", self.qid)
-        ctx = GuessContext(
-            2, "P2", "ans", True, points_earned=100, bonus_values={"fastest": 10}
-        )
-        msgs = self.manager.on_guess(ctx)
-        self.assertTrue(any("stole 10 pts" in m for m in msgs))
-        self.assertEqual(self.players["1"].score, 110)
-        self.assertEqual(self.players["2"].score, 90)
-
-    def test_steal_no_stealable_bonuses(self):
-        """Forward steal: target answers with only a streak bonus (not stealable); no transfer occurs."""
-        self.manager.steal("1", "2", self.qid)
-        msgs = self.manager.on_guess(
-            GuessContext(
-                "2",
-                "P2",
-                "ans",
-                True,
-                points_earned=100,
-                bonus_values={"fastest": 20},
-                question_id=self.qid,
-            )
-        )
-        # steal resolved - steal_attempt_by still set (not cleared), blocking further steals
-        self.assertEqual(self.manager._get_daily_state("2").steal_attempt_by, "1")
-        # p3 tries to retro steal from p2 - must be blocked
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("3", "2", self.qid)
-        self.assertIn("already being targeted for theft", str(cm.exception))
-
-
-# ---------------------------------------------------------------------------
 # Guards (blocking / enforcement)
 # ---------------------------------------------------------------------------
 
@@ -687,30 +613,6 @@ class TestGuards(_PowerUpManagerTests):
     def test_second_jinx_by_same_attacker_blocked(self):
         """A player cannot use jinx twice in one day."""
         self.manager.jinx("1", "2", self.qid)
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.jinx("1", "3", self.qid)
-        self.assertIn("already used a combat power-up", str(cm.exception))
-        self.assertEqual(len(self.stack.usages()), 1)
-
-    def test_second_steal_by_same_attacker_blocked(self):
-        """A player cannot use steal twice in one day."""
-        self.manager.steal("1", "2", self.qid)
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("1", "3", self.qid)
-        self.assertIn("already used a combat power-up", str(cm.exception))
-        self.assertEqual(len(self.stack.usages()), 1)
-
-    def test_steal_blocked_after_jinx(self):
-        """A player who already jinxed cannot then steal."""
-        self.manager.jinx("1", "2", self.qid)
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("1", "3", self.qid)
-        self.assertIn("already used a combat power-up", str(cm.exception))
-        self.assertEqual(self.players["1"].answer_streak, 1)
-
-    def test_jinx_blocked_after_steal(self):
-        """A player who already stole cannot then jinx."""
-        self.manager.steal("1", "2", self.qid)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.jinx("1", "3", self.qid)
         self.assertIn("already used a combat power-up", str(cm.exception))
@@ -737,18 +639,6 @@ class TestGuards(_PowerUpManagerTests):
             self.manager.jinx("1", "999", self.qid)
         self.assertIn("Invalid player", str(cm.exception))
 
-    def test_steal_invalid_target(self):
-        """Steal raises PowerUpError when the target is not a registered player."""
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("1", "999", self.qid)
-        self.assertIn("Invalid player", str(cm.exception))
-
-    def test_steal_invalid_attacker(self):
-        """Steal raises PowerUpError when the attacker is not a registered player."""
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("999", "1", self.qid)
-        self.assertIn("Invalid player", str(cm.exception))
-
     # --- overnight / no active question ---
 
     def test_overnight_jinx_queued_without_active_question(self):
@@ -756,12 +646,6 @@ class TestGuards(_PowerUpManagerTests):
         result = self.manager.jinx("1", "2", None)
         self.assertIn("queued for tomorrow", result)
         self.assertEqual(self.stack.usages(), [("1", "jinx_preload", "2", None)])
-
-    def test_overnight_steal_queued_without_active_question(self):
-        """Steal with question_id=None queues an overnight pre-load for the next day."""
-        result = self.manager.steal("1", "2", None)
-        self.assertIn("queued", result)
-        self.assertEqual(self.stack.usages(), [("1", "steal_preload", "2", None)])
 
     def test_rest_requires_active_question(self):
         """Rest raises PowerUpError when no question is active."""
@@ -775,12 +659,6 @@ class TestGuards(_PowerUpManagerTests):
         """Jinx raises PowerUpError when attacker and target are the same player."""
         with self.assertRaises(PowerUpError) as cm:
             self.manager.jinx("1", "1", self.qid)
-        self.assertIn("yourself", str(cm.exception))
-
-    def test_steal_self_target_blocked(self):
-        """Steal raises PowerUpError when thief and target are the same player."""
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("1", "1", self.qid)
         self.assertIn("yourself", str(cm.exception))
 
     def test_retaliatory_jinx_is_rejected_without_persisting_an_event(self):
@@ -803,20 +681,6 @@ class TestGuards(_PowerUpManagerTests):
         msg, _ = self.manager.rest("1", self.qid, "Ans")
         self.assertIn("resting", msg.lower())
 
-    def test_rest_allowed_after_steal(self):
-        """A player who already stole CAN still rest (rest is independent)."""
-        self.manager.steal("1", "2", self.qid)
-        # Should not raise
-        msg, _ = self.manager.rest("1", self.qid, "Ans")
-        self.assertIn("resting", msg.lower())
-
-    def test_steal_allowed_after_rest(self):
-        """A player who already rested CAN still steal (rest is independent)."""
-        self.manager.rest("1", self.qid, "Ans")
-        # Should not raise
-        msg = self.manager.steal("1", "2", self.qid)
-        self.assertIn("steal", msg.lower())
-
     # --- resting target cannot be attacked ---
 
     def test_jinx_blocked_when_target_is_resting(self):
@@ -826,26 +690,19 @@ class TestGuards(_PowerUpManagerTests):
             self.manager.jinx("1", "2", self.qid)
         self.assertIn("resting", str(cm.exception))
 
-    def test_steal_blocked_when_target_is_resting(self):
-        """Steal raises PowerUpError when the target is currently resting."""
-        self.manager._get_daily_state("2").is_resting = True
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.steal("1", "2", self.qid)
-        self.assertIn("resting", str(cm.exception))
-
 
 # ---------------------------------------------------------------------------
-# Can-answer / silence gating
+# Can-answer gating
 # ---------------------------------------------------------------------------
 
 
 class TestCanAnswer(_PowerUpManagerTests):
     """Answer gating: only resting blocks answers; jinx no longer silences."""
 
-    def test_jinx_attacker_can_answer_before_hint(self):
-        """The jinx attacker is free to answer before the hint is sent."""
+    def test_jinx_attacker_can_answer(self):
+        """The jinx attacker is free to answer."""
         self.manager.jinx("1", "2", self.qid)
-        can_answer, reason = self.manager.can_answer("1", hint_sent=False)
+        can_answer, reason = self.manager.can_answer("1")
         self.assertTrue(can_answer)
         self.assertEqual(reason, "")
 
@@ -882,13 +739,6 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
     def test_cannot_use_after_jinx(self):
         """After jinxing, a player cannot use another attack power-up."""
         self.manager.jinx("1", "2", self.qid)
-        can_use, reason = self.manager.can_use_attack_powerup("1")
-        self.assertFalse(can_use)
-        self.assertIn("already used a combat power-up", reason)
-
-    def test_cannot_use_after_steal(self):
-        """After stealing, a player cannot use another attack power-up."""
-        self.manager.steal("1", "2", self.qid)
         can_use, reason = self.manager.can_use_attack_powerup("1")
         self.assertFalse(can_use)
         self.assertIn("already used a combat power-up", reason)
@@ -1004,9 +854,9 @@ class TestDailyStateManagement(_PowerUpManagerTests):
         self.manager.restore_daily_state("p1", simulated)
         self.assertTrue(self.manager._get_daily_state("p1").attack_powerup_used_today)
 
-    def test_restore_attack_powerup_used_when_stealing(self):
-        """attack_powerup_used_today is True when the restored state has stealing_from set (steal attacker)."""
-        simulated = DailyPlayerState(stealing_from="p2")
+    def test_restore_attack_powerup_used_when_insured(self):
+        """attack_powerup_used_today is True when the restored state has is_insured set."""
+        simulated = DailyPlayerState(is_insured=True)
         self.manager.restore_daily_state("p1", simulated)
         self.assertTrue(self.manager._get_daily_state("p1").attack_powerup_used_today)
 
@@ -1015,497 +865,6 @@ class TestDailyStateManagement(_PowerUpManagerTests):
         simulated = DailyPlayerState()
         self.manager.restore_daily_state("p1", simulated)
         self.assertFalse(self.manager._get_daily_state("p1").attack_powerup_used_today)
-
-
-# ---------------------------------------------------------------------------
-# Steal enforcement and partial-steal scaling  (own fixture - different players)
-# ---------------------------------------------------------------------------
-
-
-class TestStealEnforcementAndScaling(unittest.TestCase):
-    """
-    Steal enforcement (zero-streak rejection) and partial-steal bonus scaling.
-
-    Uses a dedicated fixture with three specialised players:
-      "zero"    - streak=0 (cannot steal anything)
-      "partial" - streak=2 (below default cost of 3; triggers partial steal)
-      "target"  - streak=5 (normal target)
-    """
-
-    def setUp(self):
-        self.stack = make_stack(
-            self,
-            [
-                ("zero", "Zero", 100, 0),
-                ("partial", "Partial", 100, 2),
-                ("target", "Target", 100, 5),
-            ],
-        )
-        self.player_manager = self.stack.player_manager
-        self.data_manager = self.stack.data_manager
-        self.players = self.stack.players
-        self.qid = self.stack.question_id
-
-    def _make_manager(self):
-        return PowerUpManager(self.player_manager, self.data_manager, _make_config())
-
-    # --- zero-streak enforcement ---
-
-    def test_zero_streak_daytime_forward_rejected(self):
-        """A player with 0 streak cannot initiate a forward daytime steal."""
-        m = self._make_manager()
-        with self.assertRaises(PowerUpError) as cm:
-            m.steal("zero", "target", self.qid)
-        self.assertIn("streak days", str(cm.exception))
-        self.assertIsNone(m._get_daily_state("target").steal_attempt_by)
-        self.assertEqual(self.stack.usages(), [])
-
-    def test_zero_streak_daytime_retro_rejected(self):
-        """A player with 0 streak cannot steal retroactively after the target answers."""
-        m = self._make_manager()
-        m._get_daily_state("target").is_correct = True
-        m._get_daily_state("target").bonuses = {"before_hint": 10}
-        with self.assertRaises(PowerUpError) as cm:
-            m.steal("zero", "target", self.qid)
-        self.assertIn("streak days", str(cm.exception))
-        self.assertIn("before_hint", m._get_daily_state("target").bonuses)
-
-    def test_zero_streak_overnight_rejected(self):
-        """A player with 0 streak cannot queue an overnight steal."""
-        m = self._make_manager()
-        with self.assertRaises(PowerUpError) as cm:
-            m.steal("zero", "target", None)
-        self.assertIn("streak days", str(cm.exception))
-        self.assertEqual(self.stack.usages(), [])
-
-    def test_zero_streak_does_not_block_other_thieves(self):
-        """A failed zero-streak steal attempt does not consume the target's steal slot."""
-        m = self._make_manager()
-        with self.assertRaises(PowerUpError):
-            m.steal("zero", "target", self.qid)
-        self.stack.set_streak("partial", 3)
-        msg = m.steal("partial", "target", self.qid)
-        self.assertIn("streak days", msg)
-
-    # --- partial steal (forward) ---
-
-    def test_partial_steal_forward_steals_fraction(self):
-        """Forward steal with 2 streak days (cost 3) transfers round(bonuses x 2/3)."""
-        m = self._make_manager()
-        cost = m.reducer.steal_streak_cost  # default 3
-        m.steal("partial", "target", self.qid)
-        self.assertAlmostEqual(m._get_daily_state("partial").steal_ratio, 2 / cost)
-
-        ctx = GuessContext(
-            "target",
-            "Target",
-            "ans",
-            True,
-            points_earned=130,
-            bonus_values={"before_hint": 10, "fastest_1": 20},
-        )
-        msgs = m.on_guess(ctx)
-        expected_stolen = round(30 * (2 / cost))
-        self.assertTrue(any(f"stole {expected_stolen} pts" in msg for msg in msgs))
-        self.assertEqual(self.players["partial"].score, 100 + expected_stolen)
-        self.assertEqual(self.players["target"].score, 100 - expected_stolen)
-
-    def test_partial_steal_forward_resolution_note(self):
-        """Forward steal resolution message includes '(partial steal)' when streak < cost."""
-        m = self._make_manager()
-        cost = m.reducer.steal_streak_cost
-        # Force streak=1 which is always below any valid cost (minimum cost is 2).
-        self.stack.set_streak("partial", 1)
-        m.steal("partial", "target", self.qid)
-        self.assertLess(m._get_daily_state("partial").steal_ratio, 1.0)
-
-        ctx = GuessContext(
-            "target",
-            "Target",
-            "ans",
-            True,
-            points_earned=130,
-            bonus_values={"before_hint": 10, "fastest_1": 20},
-        )
-        msgs = m.on_guess(ctx)
-        expected_stolen = round(30 * (1 / cost))
-        self.assertTrue(any(f"stole {expected_stolen} pts" in msg for msg in msgs))
-        self.assertTrue(any("partial steal" in msg for msg in msgs))
-
-    def test_partial_steal_forward_clears_target_bonuses(self):
-        """After a partial forward steal resolves, the target's bonus dict is empty."""
-        m = self._make_manager()
-        m.steal("partial", "target", self.qid)
-        m.on_guess(
-            GuessContext(
-                "target",
-                "Target",
-                "ans",
-                True,
-                points_earned=120,
-                bonus_values={"before_hint": 10, "fastest_1": 10},
-            )
-        )
-        self.assertEqual(m._get_daily_state("target").bonuses, {})
-        # steal_attempt_by is NOT cleared after resolution - it permanently records the steal
-        self.assertEqual(m._get_daily_state("target").steal_attempt_by, "partial")
-
-    # --- partial steal (retroactive) ---
-
-    def test_partial_steal_retro_steals_fraction(self):
-        """Retro steal with 2 streak days (cost 5) transfers round(bonuses x 2/5) immediately."""
-        m = self._make_manager()
-        retro_cost = m.reducer.retro_steal_streak_cost  # default 5
-        tgt = m._get_daily_state("target")
-        tgt.is_correct = True
-        tgt.score_earned = 130
-        tgt.bonuses = {"before_hint": 10, "fastest_1": 20}
-        m.steal("partial", "target", self.qid)
-        expected_stolen = round(30 * (2 / retro_cost))
-        self.assertEqual(self.players["partial"].score, 100 + expected_stolen)
-        self.assertEqual(self.players["target"].score, 100 - expected_stolen)
-
-    def test_partial_steal_retro_clears_target_bonuses(self):
-        """After a retroactive partial steal, the target's bonus dict is cleared."""
-        m = self._make_manager()
-        tgt = m._get_daily_state("target")
-        tgt.is_correct = True
-        tgt.score_earned = 110
-        tgt.bonuses = {"before_hint": 10}
-        m.steal("partial", "target", self.qid)
-        self.assertEqual(m._get_daily_state("target").bonuses, {})
-
-
-# ---------------------------------------------------------------------------
-# Interaction matrix
-# ---------------------------------------------------------------------------
-
-
-class TestInteractionMatrix(unittest.TestCase):
-    """
-    Multi-player combination tests from the interaction matrix in the spec.
-
-    Players:
-      "A" - jinxer / retro-jinxer, streak=3
-      "B" - primary target,        streak=5
-      "C" - thief,                  streak=6
-      "D" - secondary target for C, streak=4
-    """
-
-    def setUp(self):
-        self.stack = make_stack(
-            self,
-            [
-                ("A", "PlayerA", 100, 3),
-                ("B", "PlayerB", 100, 5),
-                ("C", "PlayerC", 100, 6),
-                ("D", "PlayerD", 100, 4),
-            ],
-        )
-        self.player_manager = self.stack.player_manager
-        self.data_manager = self.stack.data_manager
-        self.players = self.stack.players
-        self.qid = self.stack.question_id
-        self.manager = PowerUpManager(
-            self.player_manager, self.data_manager, _make_config()
-        )
-
-    # --- Gap 5.1: simultaneous jinx + steal on same target ---
-
-    def test_jinx_and_steal_coexist_on_same_target(self):
-        """A forward-jinxes B, C forward-steals B.
-        When B answers: jinx transfer fires immediately (25% of total), then steal
-        resolves (C gets non-streak bonuses). No dependency on A answering.
-
-        Note: on_guess only processes power-up effects, not the base answer points.
-        """
-        self.manager.jinx("A", "B", self.qid)
-        self.manager.steal("C", "B", self.qid)
-
-        # B answers
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=130,
-            bonus_values={"streak": 25, "before_hint": 10},
-        )
-        self.manager.on_guess(ctx)
-
-        # Jinx fires first: 25% of 130 = 32 transferred to A.
-        self.assertEqual(self.players["A"].score, 132)  # 100 + 32
-        self.assertEqual(self.players["B"].score, 58)  # 100 - 32 (jinx) - 10 (steal)
-        # Steal resolves: C gets before_hint=10 (streak not stealable).
-        self.assertEqual(self.players["C"].score, 110)  # 100 + 10
-
-    def test_retro_jinx_and_steal_coexist_on_same_target(self):
-        """A retro-jinxes B (target already answered), then C retro-steals B.
-        Retro jinx transfers 25% of total score immediately (no attacker answer needed).
-        Steal then gets B's remaining non-streak bonuses.
-        """
-        b_state = self.manager._get_daily_state("B")
-        b_state.is_correct = True
-        b_state.score_earned = 130
-        b_state.bonuses = {"streak": 20, "before_hint": 10}
-
-        # A retro-jinxes B: 25% of 130 = 32 transferred immediately
-        self.manager.jinx("A", "B", self.qid)
-        # C retro-steals B: stealable = before_hint=10 (streak not stealable)
-        self.manager.steal("C", "B", self.qid)
-
-        self.assertEqual(self.players["A"].score, 132)  # 100 + 32
-        self.assertEqual(self.players["C"].score, 110)  # 100 + 10
-        self.assertEqual(self.players["B"].score, 58)  # 100 - 32 - 10
-
-    # --- Gap 5.2: A forward-steals B, B early-jinxes a third player ---
-
-    def test_forward_steal_target_jinxes_another_player(self):
-        """C steals from B (forward). B jinxes D (B pays streak days, not points).
-        B answers with limited bonuses; C only gets what B actually earned.
-        """
-        self.manager.steal("C", "B", self.qid)
-        self.manager.jinx("B", "D", self.qid)  # B pays 2 streak days
-
-        # B answers after hint: no before_hint bonus earned
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=110,
-            bonus_values={"fastest": 10},
-        )
-        msgs = self.manager.on_guess(ctx)
-
-        self.assertTrue(any("stole 10 pts" in m for m in msgs))
-        self.assertEqual(self.players["C"].score, 110)  # 100 + 10
-        self.assertEqual(self.players["B"].score, 90)  # 100 - 10
-
-    # --- Gap 5.3: A retro-steals B who had jinxed someone ---
-
-    def test_retro_steal_target_had_early_jinxed(self):
-        """B early-jinxes D. B answers. C retro-steals B.
-        C gets B's non-streak bonuses. B's streak bonus is not stealable.
-        """
-        self.manager.jinx("B", "D", self.qid)  # B jinxes D
-
-        # B answers - bonuses set in DailyPlayerState via on_guess
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=125,
-            bonus_values={"fastest": 10, "streak": 15},
-        )
-        self.manager.on_guess(ctx)
-
-        # C retro-steals B (B already answered)
-        self.manager.steal("C", "B", self.qid)
-
-        self.assertEqual(self.players["C"].score, 110)  # 100 + 10 fastest
-        self.assertEqual(self.players["B"].score, 90)  # 100 - 10
-
-    def test_retro_steal_target_had_late_jinxed(self):
-        """B answers (late-day) then late-jinxes D. The jinx no longer strips B's bonuses,
-        so C's retro-steal can still take B's non-streak bonuses.
-        """
-        self.stack.mark_answered_today("B")
-        b_state = self.manager._get_daily_state("B")
-        b_state.is_correct = True
-        b_state.score_earned = 140
-        b_state.bonuses = {"before_hint": 10, "fastest": 10, "streak": 15}
-
-        # B late-jinxes D: pays 2 streak days; streak bonus 15 -> 10 (streak 4 -> 2)
-        self.manager.jinx("B", "D", self.qid)
-        self.assertEqual(self.players["B"].score, 95)
-        self.assertIn("before_hint", b_state.bonuses)
-        self.assertIn("fastest", b_state.bonuses)
-
-        # C retro-steals B: before_hint + fastest are still stealable
-        self.manager.steal("C", "B", self.qid)
-
-        self.assertEqual(self.players["B"].score, 75)
-        self.assertEqual(self.players["C"].score, 120)
-
-    # --- Gap 5.4: A jinxes B who also steals from someone ---
-
-    def test_forward_jinx_target_also_steals(self):
-        """A forward-jinxes B. B steals from C (paying streak cost).
-        B answers: jinx transfer fires immediately (25% of B's score_earned).
-        Steal on C deferred until C answers - not tested here.
-
-        Note: on_guess only processes power-up effects, not the base answer points.
-        """
-        self.manager.jinx("A", "B", self.qid)  # link A->B; A pays 2 streak days
-        self.manager.steal("B", "C", self.qid)  # B pays streak cost: streak 5->2
-
-        # B answers. Jinx fires immediately; steal on C deferred (C hasn't answered).
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=115,
-            bonus_values={"streak": 15, "fastest": 10},
-        )
-        self.manager.on_guess(ctx)
-
-        # Jinx fires: 25% of B.score_earned (115) = 28 transferred to A
-        self.assertEqual(self.players["A"].score, 128)  # 100 + 28
-        self.assertEqual(self.players["B"].score, 72)  # 100 - 28
-
-    # --- Row 7: A forward-steals B -> B answers -> B late-jinxes C ---
-
-    def test_row7_forward_steal_then_late_jinx_recalculates_streak_bonus(self):
-        """Row 7: A forward-steals B -> B answers -> B late-jinxes C.
-        Steal resolution takes B's non-streak bonuses; B's late jinx then pays 2
-        streak days and its streak bonus is recalculated for the shorter streak.
-        """
-        # A steals B forward: streak 3-3=0
-        self.manager.steal("A", "B", self.qid)
-
-        # B answers; steal resolves (A gets before_hint+fastest=20; B keeps streak)
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=145,
-            bonus_values={"before_hint": 10, "fastest_1": 10, "streak": 25},
-        )
-        self.manager.on_guess(ctx)
-        b_score_after_answer = self.players["B"].score  # 100 - 20 = 80
-
-        # B is now late-day
-        self.stack.mark_answered_today("B")
-        self.manager.jinx("B", "C", self.qid)
-
-        # Streak 5 (incl. today's answer) -> 3: streak bonus 25 -> 15
-        self.assertEqual(self.players["B"].score, b_score_after_answer - 10)
-        self.assertEqual(self.players["B"].answer_streak, 3)
-
-    # --- Row 11: A forward-jinxes B -> B answers -> B late-steals C ---
-
-    def test_row11_forward_jinx_target_answers_late_steals(self):
-        """Row 11: A forward-jinxes B -> B answers (jinx transfer fires) -> B late-steals C.
-        B's streak recalculates for late steal.
-
-        B.answer_streak=5: engine_streak=4, effective=5, cost=3, new_streak=2,
-        streak_bonus 25->10, delta=-15.
-        Note: on_guess only processes power-up effects, not the base answer points.
-        Uses explicit steal_cost=3 to make arithmetic self-contained.
-        """
-        cfg = _make_config(steal_cost=3)
-        manager = PowerUpManager(self.player_manager, self.data_manager, cfg)
-
-        # A jinxes B forward (link pending)
-        manager.jinx("A", "B", self.qid)
-
-        # B answers: jinx fires immediately - 25% of 120 = 30 transferred to A.
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=120,
-            bonus_values={"before_hint": 10, "fastest_1": 10, "streak": 25},
-        )
-        manager.on_guess(ctx)
-        self.assertEqual(self.players["A"].score, 130)  # 100 + 30 (jinx transfer)
-        self.assertEqual(self.players["B"].score, 70)  # 100 - 30 (jinx transfer)
-
-        # B is now late-day
-        self.stack.mark_answered_today("B")
-        b_score_before_steal = self.players["B"].score  # 70
-
-        # B late-steals C: engine_streak=4, effective=5, cost=3 -> new_streak=2.
-        # streak_bonus recalculates: 25->10, delta=-15.
-        manager.steal("B", "C", self.qid)
-        self.assertEqual(self.players["B"].score, b_score_before_steal - 15)  # 55
-        self.assertEqual(self.players["B"].answer_streak, 2)  # 5 - 3
-
-        # A answers - jinx already resolved; no further transfer
-        ctx_a = GuessContext(
-            "A", "PlayerA", "ans", True, points_earned=0, bonus_values={}
-        )
-        msgs_a = manager.on_guess(ctx_a)
-
-        self.assertEqual(self.players["A"].score, 130)  # unchanged
-        self.assertEqual(self.players["B"].score, 55)  # unchanged
-        # No jinx-related message on A's answer (link already resolved)
-        self.assertFalse(any(manager.emoji_jinxed in m for m in msgs_a))
-
-    # --- Row 12: B early-steals C -> B answers -> A retro-jinxes B ---
-
-    def test_row12_early_steal_then_retro_jinx(self):
-        """Row 12: B early-steals C -> B answers -> A retro-jinxes B.
-        B pays steal cost (streak 5->2 with cost=3). B earns reduced streak bonus
-        (streak_len=3 -> 15 pts). A retro-jinxes: 25% of total score (135) = 33 transferred.
-
-        Uses explicit steal_cost=3 to make arithmetic self-contained.
-        """
-        cfg = _make_config(steal_cost=3)
-        manager = PowerUpManager(self.player_manager, self.data_manager, cfg)
-
-        # B early-steals C (forward cost=3): streak 5->2
-        manager.steal("B", "C", self.qid)
-        self.assertEqual(self.players["B"].answer_streak, 2)
-
-        # B answers with reduced streak bonus (streak_len=3 -> 15 pts)
-        ctx = GuessContext(
-            "B",
-            "PlayerB",
-            "ans",
-            True,
-            points_earned=135,
-            bonus_values={"streak": 15, "try_1": 20, "before_hint": 10},
-        )
-        manager.on_guess(ctx)
-        b_score_after_answer = self.players["B"].score
-
-        # A retro-jinxes B (B already answered): 25% of 135 = 33 transferred immediately
-        a_initial = self.players["A"].score
-        manager.jinx("A", "B", self.qid)
-        self.assertEqual(self.players["A"].score, a_initial + 33)
-        self.assertEqual(self.players["B"].score, b_score_after_answer - 33)
-
-    # --- Row 13: B answers -> B late-steals C -> A retro-jinxes B ---
-
-    def test_row13_late_steal_then_retro_jinx(self):
-        """Row 13: B answers (late) -> B late-steals C -> A retro-jinxes B.
-        Full streak bonus (25) earned at answer. Steal (cost=3) recalculates to 15 (delta=-10).
-        Retro-jinx takes 25% of 135 = 33.
-
-        Uses explicit steal_cost=3 to make arithmetic self-contained.
-        """
-        cfg = _make_config(steal_cost=3)
-        manager = PowerUpManager(self.player_manager, self.data_manager, cfg)
-
-        # B is late-day (already answered correctly today)
-        # Set answer_streak=6 to reflect that increment_streak has already run today
-        self.stack.set_streak("B", 6)
-        self.stack.mark_answered_today("B")
-        # Manually set B's in-memory state as if they already answered
-        b_state = manager._get_daily_state("B")
-        b_state.is_correct = True
-        b_state.score_earned = 145
-        b_state.bonuses = {"streak": 25, "before_hint": 10, "try_1": 20}
-
-        # B late-steals C (forward: C hasn't answered)
-        # effective=6, cost=3, new_bonus_streak=3, new_bonus=15, delta=-10
-        b_score_initial = self.players["B"].score  # 100
-        manager.steal("B", "C", self.qid)
-        self.assertEqual(self.players["B"].score, b_score_initial - 10)
-        self.assertEqual(b_state.bonuses.get("streak"), 15)
-
-        # A retro-jinxes B (B.score_earned=135 now): 25% of 135 = 33 transferred
-        a_initial = self.players["A"].score  # 100
-        b_after_steal = self.players["B"].score  # 90
-        manager.jinx("A", "B", self.qid)
-        self.assertEqual(self.players["A"].score, a_initial + 33)
-        self.assertEqual(self.players["B"].score, b_after_steal - 33)
 
 
 class TestValidJinxTargetsFiltering(_PowerUpManagerTests):
@@ -1593,86 +952,17 @@ class TestValidJinxTargetsFiltering(_PowerUpManagerTests):
         ]
         self.assertEqual(targets_for_2, ["3"])
 
-
-class TestValidStealTargetsFiltering(_PowerUpManagerTests):
-    """Test the get_valid_steal_targets filtering method."""
-
-    def test_filters_self(self):
-        """Thief should not be in their own valid targets."""
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        target_ids = [pid for pid, _ in valid_targets]
-        self.assertNotIn("1", target_ids)
-        # Should only have 2 and 3
-        self.assertIn("2", target_ids)
-        self.assertIn("3", target_ids)
-
-    def test_filters_already_stolen_from(self):
-        """Already-targeted players should not appear in valid targets."""
-        self.manager.steal("1", "2", self.qid)
-        valid_targets = self.manager.get_valid_steal_targets("3")
-        target_ids = [pid for pid, _ in valid_targets]
-        self.assertNotIn("2", target_ids)  # 2 is already targeted - filtered out
-        self.assertNotIn("3", target_ids)  # 3 is the thief - filtered out
-        self.assertIn("1", target_ids)  # 1 is valid
-
-    def test_filters_resting_players(self):
-        """Resting players should not appear in valid targets."""
-        self.manager.rest("2", self.qid, "Answer")
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        target_ids = [pid for pid, _ in valid_targets]
-        self.assertNotIn("2", target_ids)  # 2 is resting - filtered out
-        self.assertNotIn("1", target_ids)  # 1 is the thief - filtered out
-        self.assertIn("3", target_ids)  # 3 is valid
-
-    def test_woken_correct_player_is_targetable(self):
-        """A player awakened by answer correction can be targeted again."""
-        self.manager.restore_daily_state(
-            "2", DailyPlayerState(is_correct=True, is_resting=False)
-        )
-
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        target_ids = [pid for pid, _ in valid_targets]
-
-        self.assertIn("2", target_ids)
-
-    def test_filters_retaliatory_attacks(self):
-        """Players who have attacked the thief should not be valid targets."""
-        # Player 2 steals from player 1
-        self.manager.steal("2", "1", self.qid)
-        # Now player 1 tries to get valid targets - 2 should be filtered out
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        target_ids = [pid for pid, _ in valid_targets]
-        self.assertNotIn("2", target_ids)
-        self.assertIn("3", target_ids)
-
-    def test_returns_player_names(self):
-        """Valid targets should return tuples with player IDs and names."""
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        self.assertTrue(len(valid_targets) > 0)
-        for player_id, name in valid_targets:
-            self.assertIsInstance(player_id, str)
-            self.assertIsInstance(name, str)
-            # Names should match the persisted players
-            self.assertEqual(name, self.players[player_id].name)
-
-    def test_sorted_by_score_descending(self):
-        """Valid targets should be sorted by season score descending (top-ranked first)."""
-        self.data_manager.update_lifetime_stats("2", season_score=300)
-        self.data_manager.update_lifetime_stats("3", season_score=500)
-        valid_targets = self.manager.get_valid_steal_targets("1")
-        self.assertEqual([pid for pid, _ in valid_targets], ["3", "2"])
-
     def test_combined_filters(self):
         """Multiple filtering conditions should work together."""
         # Player 2 attacks player 1
-        self.manager.steal("2", "1", self.qid)
+        self.manager.jinx("2", "1", self.qid)
         # Player 3 rests
         self.manager.rest("3", self.qid, "Answer")
         # Player 1 tries to get valid targets
         # - 2 is filtered (attacked 1)
         # - 3 is filtered (resting)
-        # - Result should be empty or only include themselves (which is also filtered)
-        valid_targets = self.manager.get_valid_steal_targets("1")
+        # - Result should be empty
+        valid_targets = self.manager.get_valid_jinx_targets("1")
         target_ids = [pid for pid, _ in valid_targets]
         self.assertEqual(len(target_ids), 0, "No valid targets when all filtered")
 

@@ -13,8 +13,6 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.config = MagicMock()
         self.defaults = {
             "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_STOLEN_FROM": "💸",
-            "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
             "JBOT_EMOJI_INSURED": "🛡️",
             "JBOT_EMOJI_STREAK": "🔥",
@@ -79,25 +77,6 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
         self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
 
-    def test_leaderboard_steal_badges(self):
-        self._powerup("steal", "p1", "p2")
-        self._guess("p1")
-        self._guess("p2")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertIn("💰", self._player_line(leaderboard, "Player1"))
-        self.assertIn("💸", self._player_line(leaderboard, "Player2"))
-
-    def test_leaderboard_steal_badge_attacker_did_not_answer(self):
-        self._powerup("steal", "p1", "p2")
-        self._guess("p2")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertIn("💰", self._player_line(leaderboard, "Player1"))
-        self.assertIn("💸", self._player_line(leaderboard, "Player2"))
-
     def test_leaderboard_jinx_late_badge(self):
         self._powerup("jinx_late", "p1", "p2")
         self._guess("p1")
@@ -140,16 +119,6 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=False)
 
         self.assertNotIn("😴", leaderboard)
-
-    def test_leaderboard_duplicate_steal_blocked(self):
-        self._powerup("steal", "p1", "p3")
-        self._guess("p1")
-        self._guess("p2")
-        self._guess("p3")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertEqual(self._player_line(leaderboard, "Player3").count("💸"), 1)
 
     def test_same_second_correct_guesses_rank_by_insertion_order(self):
         today = self.data_manager.get_today()

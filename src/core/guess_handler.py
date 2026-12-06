@@ -15,8 +15,8 @@ class AlreadyAnsweredCorrectlyError(Exception):
     pass
 
 
-class JinxedError(Exception):
-    """Raised when a player is jinxed and cannot answer."""
+class CannotAnswerError(Exception):
+    """Raised when a player is not allowed to submit guesses (e.g. resting)."""
 
     def __init__(self, message):
         self.message = message
@@ -136,22 +136,14 @@ class GuessHandler:
         hint_timestamp = self.data_manager.get_hint_sent_timestamp(
             self.daily_question_id
         )
-        hint_sent = hint_timestamp is not None
         str_pid = str(player_id)
 
-        # Check if player is allowed to answer (e.g. Jinxed)
+        # Check if player is allowed to answer (e.g. resting)
         for manager in self.managers.values():
             if hasattr(manager, "can_answer"):
-                try:
-                    can_answer, reason = manager.can_answer(
-                        str_pid, hint_sent=hint_sent
-                    )
-                except TypeError:
-                    # Fallback for managers that don't accept hint_sent
-                    can_answer, reason = manager.can_answer(str_pid)
-
+                can_answer, reason = manager.can_answer(str_pid)
                 if not can_answer:
-                    raise JinxedError(reason)
+                    raise CannotAnswerError(reason)
 
         g = guess.strip().lower()
         a = str(self.daily_q.answer).strip().lower()

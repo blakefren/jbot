@@ -1,9 +1,9 @@
 ---
 name: powerup-change
 description: >-
-  Use when changing jbot scoring, bonuses, streaks, or power-ups (jinx, steal,
-  rest, insure), including overnight pre-loading and retroactive targeting.
-  Keeps live play, event replay, the simulation, and player docs in sync.
+  Use when changing jbot scoring, bonuses, streaks, or power-ups (jinx, rest,
+  insure), including overnight pre-loading and retroactive targeting. Keeps live
+  play, event replay, the simulation, and player docs in sync.
 ---
 
 # Changing scoring or power-ups
@@ -22,18 +22,18 @@ extend it for new rules.
 
 - `DailyPlayerState` (`src/core/state.py`) is the single source of truth for
   a round. Increment `guesses_count` for every guess in both live and replay.
-- `streak_delta` records streak costs already persisted (`jinx`, `insure`, and
-  legacy `steal`), so replay doesn't charge them twice; late-day activations
-  recalculate today's earned streak bonus downward immediately.
+- `streak_delta` records streak costs already persisted (`jinx` and `insure`),
+  so replay doesn't charge them twice; late-day activations recalculate today's
+  earned streak bonus downward immediately.
 - End-of-day unattacked `insure` payouts (`insure_bonuses`) run **before** Crowd
   Wisdom in `reduce_end_of_day()` and `apply_crowd_wisdom_bonus()` so Crowd
   Wisdom multiplies them and evening roles/leaderboards reflect them; derived
   `"insure_bonus"`, `"crowd_wisdom"`, and `"rest_wakeup"` rows in `powerup_usage`
   are skipped during simulator event dispatch.
-- Overnight pre-loads (`jinx_preload`, `insure_preload`, legacy `steal_preload`)
-  are stored with `question_id = NULL`, re-validated for streak/conflicts, and
-  promoted + charged by `PowerUpManager.hydrate_pending_powerups()` when the
-  next question is set (invalid preloads are deleted so setup never aborts).
+- Overnight pre-loads (`jinx_preload`, `insure_preload`) are stored with
+  `question_id = NULL`, re-validated for streak/conflicts, and promoted +
+  charged by `PowerUpManager.hydrate_pending_powerups()` when the next question
+  is set (invalid preloads are deleted so setup never aborts).
 - Every power-up runs in one transaction under `@serialize_game_action`, with
   `snapshot_transaction_state` / `restore_transaction_state` around it.
 

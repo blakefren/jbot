@@ -17,7 +17,6 @@ from src.cogs.quick_actions import (
     RefundModal,
     RestConfirmationView,
     SkipConfirmationView,
-    StealSelectView,
 )
 from src.cogs.trivia import Trivia
 from src.core.data_manager import DataManager
@@ -45,7 +44,7 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         question = Question("What is 2 + 2?", "4", "Math", 100)
         daily_question_id = data_manager.log_daily_question(question)
         _, _, question_db_id = data_manager.get_todays_daily_question()
-        config = make_config(steal_cost=2, retro_steal_cost=4)
+        config = make_config()
         config.is_seasons_enabled.return_value = False
 
         with patch("src.core.game_runner.ConfigReader", return_value=config), patch(
@@ -232,13 +231,11 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                     )
                 ]
             else:
-                view_type = JinxSelectView if action == "jinx" else StealSelectView
-                custom_id = f"{action}_string_select"
-                view = view_type(bot, "101")
+                view = JinxSelectView(bot, "101")
                 select = next(
                     child
                     for child in view.children
-                    if getattr(child, "custom_id", None) == custom_id
+                    if getattr(child, "custom_id", None) == "jinx_string_select"
                 )
                 self.assertIn("202", [option.value for option in select.options])
                 select._values = ["202"]

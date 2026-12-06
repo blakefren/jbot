@@ -21,8 +21,6 @@ class GuessTransition:
     consume_pending_rest_multiplier: bool = False
     jinx_attacker_id: str | None = None
     jinx_transfer: int = 0
-    steal_thief_id: str | None = None
-    steal_transfer: int = 0
 
 
 @dataclass
@@ -32,13 +30,10 @@ class PowerUpTransition:
     rejection_reason: str | None = None
     pending_rest_multiplier_increment: float = 0.0
     whiffed_jinx_id: str | None = None
-    whiffed_steal_id: str | None = None
     jinx_transfer: int = 0
     jinx_bonus_delta: int = 0
     insure_bonus_delta: int = 0
     streak_deducted: int = 0
-    steal_transfer: int = 0
-    steal_bonus_delta: int = 0
 
 
 @dataclass
@@ -102,10 +97,6 @@ class DailyGameReducer:
         self.rest_multiplier_bottom = float(
             config.get("JBOT_REST_MULTIPLIER_BOTTOM", str(self.rest_multiplier))
             or self.rest_multiplier
-        )
-        self.steal_streak_cost = int(config.get("JBOT_STEAL_STREAK_COST", "3") or "3")
-        self.retro_steal_streak_cost = int(
-            config.get("JBOT_RETRO_STEAL_STREAK_COST", "5") or "5"
         )
 
     def reduce_guess(
@@ -176,17 +167,13 @@ class DailyGameReducer:
 
         jinx_attacker_id = state.jinxed_by
         jinx_transfer = self._resolve_jinx(draft, player_id)
-        steal_thief_id = state.steal_attempt_by
-        steal_transfer = self._resolve_steal(draft, player_id)
 
         return GuessTransition(
-            points_earned=points_earned + rest_bonus - jinx_transfer - steal_transfer,
+            points_earned=points_earned + rest_bonus - jinx_transfer,
             rest_bonus=rest_bonus,
             consume_pending_rest_multiplier=consume_pending_rest_multiplier,
             jinx_attacker_id=jinx_attacker_id,
             jinx_transfer=jinx_transfer,
-            steal_thief_id=steal_thief_id,
-            steal_transfer=steal_transfer,
         )
 
     def _resolve_jinx(self, draft: _DraftState, target_id: str) -> int:
@@ -222,24 +209,6 @@ class DailyGameReducer:
         )
         return max(0, int(eligible * ratio))
 
-    def _resolve_steal(self, draft: _DraftState, target_id: str) -> int:
-        target_state = draft.writable(target_id)
-        thief_id = target_state.steal_attempt_by
-        if not thief_id:
-            return 0
-
-        stealable = self._score_calculator.pop_stealable_bonuses(target_state.bonuses)
-        if stealable <= 0:
-            return 0
-
-        thief_state = draft.writable(thief_id)
-        stolen = round(stealable * thief_state.steal_ratio)
-        if stolen > 0:
-            target_state.score_earned -= stolen
-            thief_state.score_earned += stolen
-            thief_state.score_stolen += stolen
-        return stolen
-
     def rest_increment(self, rank_fraction: float = 0.0) -> float:
         """Multiplier a single rest adds; rank_fraction is 0.0 (1st) to 1.0 (last)."""
         fraction = min(1.0, max(0.0, rank_fraction))
@@ -262,8 +231,7 @@ class DailyGameReducer:
         )
 
         if (
-            event.powerup_type
-            in {"jinx", "jinx_late", "jinx_preload", "steal", "steal_preload"}
+            event.powerup_type in {"jinx", "jinx_late", "jinx_preload"}
             and target_id
             and self._is_retaliation_blocked(draft, user_id, target_id)
         ):
@@ -276,9 +244,7 @@ class DailyGameReducer:
             state = self._get_state(draft, user_id)
             state.is_resting = True
             whiffed_jinx_id = state.jinxed_by
-            whiffed_steal_id = state.steal_attempt_by
             state.jinxed_by = None
-            state.steal_attempt_by = None
             return ReducerResult(
                 draft.states,
                 PowerUpTransition(
@@ -286,7 +252,6 @@ class DailyGameReducer:
                         rest_rank_fraction
                     ),
                     whiffed_jinx_id=whiffed_jinx_id,
-                    whiffed_steal_id=whiffed_steal_id,
                 ),
             )
 
@@ -325,19 +290,6 @@ class DailyGameReducer:
                     streak_deducted=deducted,
                     jinx_transfer=transfer,
                     jinx_bonus_delta=bonus_delta,
-                ),
-            )
-
-        if event.powerup_type in {"steal", "steal_preload"} and target_id:
-            deducted, transfer, bonus_delta = self._apply_steal(
-                draft, user_id, target_id, initial_streak
-            )
-            return ReducerResult(
-                draft.states,
-                PowerUpTransition(
-                    streak_deducted=deducted,
-                    steal_transfer=transfer,
-                    steal_bonus_delta=bonus_delta,
                 ),
             )
 
@@ -509,59 +461,6 @@ class DailyGameReducer:
         if state.is_correct and "streak" in state.bonuses:
             bonus_delta = self._recalculate_streak_bonus(state, new_streak)
         return current_streak - new_streak, bonus_delta
-
-    def _apply_steal(
-        self,
-        draft: _DraftState,
-        thief_id: str,
-        target_id: str,
-        initial_streak: int,
-    ) -> tuple[int, int, int]:
-        thief_state = self._get_state(draft, thief_id)
-        target_state = self._get_state(draft, target_id)
-        cost = (
-            self.retro_steal_streak_cost
-            if target_state.is_correct
-            else self.steal_streak_cost
-        )
-
-        bonus_delta = 0
-        if thief_state.is_correct:
-            effective_streak = initial_streak + 1
-            streak_deducted = min(cost, effective_streak)
-            steal_ratio = min(1.0, effective_streak / cost)
-            new_bonus_streak = max(0, effective_streak - cost)
-            thief_state.streak_delta = new_bonus_streak - initial_streak
-            if "streak" in thief_state.bonuses:
-                bonus_delta = self._recalculate_streak_bonus(
-                    thief_state, new_bonus_streak
-                )
-        else:
-            if initial_streak == 0:
-                return 0, 0, 0
-            streak_deducted = min(cost, initial_streak)
-            steal_ratio = min(1.0, initial_streak / cost)
-            thief_state.streak_delta = -streak_deducted
-
-        thief_state.steal_ratio = steal_ratio
-        thief_state.stealing_from = target_id
-        target_state.attacked_by.add(thief_id)
-
-        transfer = 0
-        if target_state.is_correct:
-            stealable = self._score_calculator.pop_stealable_bonuses(
-                target_state.bonuses
-            )
-            transfer = round(stealable * steal_ratio)
-            if transfer > 0:
-                target_state.score_earned -= transfer
-                thief_state.score_earned += transfer
-                thief_state.score_stolen += transfer
-            target_state.steal_attempt_by = thief_id
-        else:
-            target_state.steal_attempt_by = thief_id
-
-        return streak_deducted, transfer, bonus_delta
 
     def _recalculate_streak_bonus(
         self, state: DailyPlayerState, new_streak: int

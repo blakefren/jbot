@@ -33,7 +33,7 @@ class TestLiveReplayParity(unittest.TestCase):
     """Contract tests for equivalent live and replay game-event processing."""
 
     def setUp(self):
-        self.config = make_config(steal_cost=2, retro_steal_cost=4)
+        self.config = make_config()
         self.question = Question(
             question="What is 2 + 2?",
             answer="4",
@@ -99,8 +99,6 @@ class TestLiveReplayParity(unittest.TestCase):
     def _powerup(self, action: str, user_id: str, target_id: str | None = None) -> None:
         if action == "jinx":
             message = self.powerup_manager.jinx(user_id, target_id, self.question_id)
-        elif action == "steal":
-            message = self.powerup_manager.steal(user_id, target_id, self.question_id)
         elif action == "insure":
             message = self.powerup_manager.insure(user_id, self.question_id)
         elif action == "rest":
@@ -125,9 +123,6 @@ class TestLiveReplayParity(unittest.TestCase):
 
     def _preload_jinx(self, attacker_id: str, target_id: str) -> None:
         self._preload("jinx", attacker_id, target_id)
-
-    def _preload_steal(self, thief_id: str, target_id: str) -> None:
-        self._preload("steal", thief_id, target_id)
 
     def _set_pending_rest_multiplier(self, player_id: str, multiplier: float) -> None:
         self.data_manager.update_lifetime_stats(
@@ -187,11 +182,8 @@ class TestLiveReplayParity(unittest.TestCase):
             "bonuses": state.bonuses,
             "is_resting": state.is_resting,
             "is_insured": state.is_insured,
-            "steal_attempt_by": state.steal_attempt_by,
             "attacked_by": state.attacked_by,
             "jinx_target": state.jinx_target,
-            "stealing_from": state.stealing_from,
-            "steal_ratio": state.steal_ratio,
         }
 
     def test_forward_jinx_after_wrong_guesses_matches_replay(self):
@@ -315,13 +307,6 @@ class TestLiveReplayParity(unittest.TestCase):
 
         self._assert_live_replay_parity()
 
-    def test_jinx_and_steal_on_same_target_match_replay(self):
-        self._powerup("jinx", "1", "2")
-        self._powerup("steal", "3", "2")
-        self._guess("2", "4")
-
-        self._assert_live_replay_parity()
-
     def test_jinx_then_attacker_rest_matches_replay(self):
         self._powerup("jinx", "1", "2")
         self._powerup("rest", "1")
@@ -334,55 +319,10 @@ class TestLiveReplayParity(unittest.TestCase):
 
         self._assert_live_replay_parity()
 
-    def test_steal_then_thief_rest_matches_replay(self):
-        self._powerup("steal", "1", "2")
-        self._powerup("rest", "1")
-
-        self._assert_live_replay_parity()
-
-    def test_rest_then_thief_steal_matches_replay(self):
-        self._powerup("rest", "1")
-        self._powerup("steal", "1", "2")
-
-        self._assert_live_replay_parity()
-
     def test_jinxed_target_wrong_guesses_before_and_after_jinx_match_replay(self):
         self._guess("2", "wrong before")
         self._powerup("jinx", "1", "2")
         self._guess("2", "wrong after")
-        self._guess("2", "4")
-
-        self._assert_live_replay_parity()
-
-    def test_forward_steal_matches_replay(self):
-        self._powerup("steal", "1", "2")
-        self._guess("2", "4")
-
-        self._assert_live_replay_parity()
-
-    def test_retroactive_steal_matches_replay(self):
-        self._guess("2", "4")
-        self._powerup("steal", "1", "2")
-
-        self._assert_live_replay_parity()
-
-    def test_partial_forward_steal_matches_replay(self):
-        self._set_initial_streak("1", 1)
-        self._powerup("steal", "1", "2")
-        self._guess("2", "4")
-
-        self._assert_live_replay_parity()
-
-    def test_partial_retroactive_steal_matches_replay(self):
-        self._set_initial_streak("1", 1)
-        self._guess("2", "4")
-        self._powerup("steal", "1", "2")
-
-        self._assert_live_replay_parity()
-
-    def test_late_forward_steal_matches_replay(self):
-        self._guess("1", "4")
-        self._powerup("steal", "1", "2")
         self._guess("2", "4")
 
         self._assert_live_replay_parity()
@@ -393,20 +333,8 @@ class TestLiveReplayParity(unittest.TestCase):
 
         self._assert_live_replay_parity()
 
-    def test_rest_cancels_pending_steal_in_live_and_replay(self):
-        self._powerup("steal", "1", "2")
-        self._powerup("rest", "2")
-
-        self._assert_live_replay_parity()
-
     def test_overnight_preloaded_jinx_matches_replay(self):
         self._preload_jinx("1", "2")
-        self._guess("2", "4")
-
-        self._assert_live_replay_parity()
-
-    def test_overnight_preloaded_steal_matches_replay(self):
-        self._preload_steal("1", "2")
         self._guess("2", "4")
 
         self._assert_live_replay_parity()
@@ -493,7 +421,7 @@ class TestSQLiteLiveReplayOrdering(unittest.TestCase):
         self.question = Question("What is 2 + 2?", "4", "Math", 100)
         self.question_id = self.data_manager.log_daily_question(self.question)
         self.initial_players = self.data_manager.get_daily_snapshot(self.question_id)
-        self.config = make_config(steal_cost=2, retro_steal_cost=4)
+        self.config = make_config()
         self.powerups = PowerUpManager(
             self.player_manager, self.data_manager, self.config
         )
@@ -546,15 +474,6 @@ class TestSQLiteLiveReplayOrdering(unittest.TestCase):
         self.assertIsInstance(events[0], PowerUpEvent)
         self.assertIsInstance(events[1], GuessEvent)
 
-    def test_retroactive_steal_after_guess_same_second_matches_live(self):
-        self.guesses.handle_guess("2", "Target", "4")
-        self.powerups.steal("1", "2", self.question_id)
-
-        events = self.assert_replay_matches_live()
-
-        self.assertIsInstance(events[0], GuessEvent)
-        self.assertIsInstance(events[1], PowerUpEvent)
-
     def test_correct_guesses_same_second_preserve_fastest_order(self):
         self.guesses.handle_guess("2", "Target", "4")
         self.guesses.handle_guess("1", "Attacker", "4")
@@ -586,7 +505,7 @@ class TestSQLiteLiveReplayOrdering(unittest.TestCase):
     def test_rejected_retaliation_does_not_change_event_order(self):
         self.powerups.jinx("1", "2", self.question_id)
         with self.assertRaises(PowerUpError):
-            self.powerups.steal("2", "1", self.question_id)
+            self.powerups.jinx("2", "1", self.question_id)
         self.guesses.handle_guess("2", "Target", "4")
 
         events = self.assert_replay_matches_live()
@@ -609,25 +528,6 @@ class TestSQLiteLiveReplayOrdering(unittest.TestCase):
         self.assertEqual(
             self.data_manager.get_powerup_usages_for_question(self.question_id), []
         )
-        self.assertEqual(self.powerups.daily_state, {})
-
-    def test_steal_failure_rolls_back_usage_streak_and_daily_state(self):
-        set_streak = self.player_manager.set_streak
-
-        def fail_after_streak_update(*args, **kwargs):
-            set_streak(*args, **kwargs)
-            self.db.execute_update("INSERT INTO missing_table VALUES (1)")
-
-        with patch.object(
-            self.player_manager, "set_streak", side_effect=fail_after_streak_update
-        ):
-            with self.assertRaises(sqlite3.OperationalError):
-                self.powerups.steal("1", "2", self.question_id)
-
-        self.assertEqual(
-            self.data_manager.get_powerup_usages_for_question(self.question_id), []
-        )
-        self.assertEqual(self.player_manager.get_player("1").answer_streak, 8)
         self.assertEqual(self.powerups.daily_state, {})
 
     def test_rest_failure_rolls_back_usage_multiplier_and_daily_state(self):
@@ -786,7 +686,7 @@ class TestSQLiteRestartAndSettlement(unittest.TestCase):
         self.question = Question("Question", "Answer", "Test", 100)
         self.daily_question_id = self.data_manager.log_daily_question(self.question)
         _, _, self.question_db_id = self.data_manager.get_todays_daily_question()
-        self.config = make_config(steal_cost=2, retro_steal_cost=4)
+        self.config = make_config()
         self.powerups = PowerUpManager(
             self.player_manager, self.data_manager, self.config
         )

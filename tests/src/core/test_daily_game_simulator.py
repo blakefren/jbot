@@ -30,9 +30,6 @@ class TestDailyGameSimulator(unittest.TestCase):
                 "JBOT_EMOJI_STREAK": "🔥",
                 "JBOT_REINFORCE_COST": 25,
                 "JBOT_EMOJI_JINXED": "🥶",
-                "JBOT_EMOJI_SILENCED": "🤐",
-                "JBOT_EMOJI_STOLEN_FROM": "💸",
-                "JBOT_EMOJI_STEALING": "💰",
                 "JBOT_EMOJI_REST": "😴",
             }
             return vals.get(key, default)
@@ -276,58 +273,6 @@ class TestDailyGameSimulator(unittest.TestCase):
         results = simulator.run()
 
         self.assertEqual(results["p1"]["final_streak"], 1)
-
-    def test_steal_success(self):
-        events = [
-            PowerUpEvent(
-                timestamp="2023-01-01 09:00:00",
-                user_id="p1",
-                powerup_type="steal",
-                target_user_id="p3",
-            ),
-            GuessEvent(
-                timestamp="2023-01-01 10:00:00",
-                user_id="p3",
-                guess_text="4",
-            ),
-            GuessEvent(
-                timestamp="2023-01-01 10:01:00",
-                user_id="p1",
-                guess_text="4",
-            ),
-        ]
-
-        # P3 answers first.
-        # P3 Bonuses: First Try (20), Before Hint (10), Fastest (10), Streak (25).
-        # Total P3 Score: 100 + 20 + 10 + 10 + 25 = 165.
-
-        # P1 answers second (1st try for P1, 2nd fastest overall).
-        # P1 effective streak after -2 cost: max(0, 2-2) = 0 → streak_length=1 (<2, no streak bonus)
-        # P1 Bonuses: Try 1 (20), Fastest 2 (5), Before Hint (10).
-        # Total P1 Score: 100 + 20 + 5 + 10 = 135.
-
-        # Steal Logic (partial steal: P1 streak=2, cost=3 → ratio=2/3):
-        # Stealable bonuses (all except streak; aliases skipped when canonical present):
-        # try_1 (20) + fastest_1 (10) + before_hint (10) = 40.
-        # Stolen = round(40 * 2/3) = 27.
-        # P3 loses 27 -> 138.
-        # P1 gains 27 -> 162.
-
-        simulator = DailyGameSimulator(
-            self.question,
-            self.answers,
-            self.hint_timestamp,
-            events,
-            self.initial_states,
-            self.config,
-        )
-        results = simulator.run()
-
-        self.assertEqual(results["p3"]["score_earned"], 138)
-        self.assertEqual(results["p1"]["score_earned"], 162)
-
-        # P1 streak cost: deducted=min(3,2)=2, handle_guess +1 → net -1
-        self.assertEqual(results["p1"]["streak_delta"], -1)
 
     def test_wrong_guess_resets_streak(self):
         """A player who submits guesses but never gets the correct answer should

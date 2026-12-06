@@ -5,7 +5,7 @@ from src.core.events import GuessContext
 from src.core.guess_handler import (
     GuessHandler,
     AlreadyAnsweredCorrectlyError,
-    JinxedError,
+    CannotAnswerError,
 )
 from src.core.data_manager import DataManager
 from src.core.player_manager import PlayerManager
@@ -27,7 +27,7 @@ class _RecordingManager:
     def __init__(self):
         self.contexts = []
 
-    def can_answer(self, player_id, hint_sent=False):
+    def can_answer(self, player_id):
         return True, ""
 
     def on_guess(self, ctx):
@@ -226,7 +226,7 @@ class TestGuessHandler(unittest.TestCase):
         powerups._get_daily_state("1").is_resting = True
         handler = self._make_handler(managers={"powerup": powerups})
 
-        with self.assertRaises(JinxedError):
+        with self.assertRaises(CannotAnswerError):
             handler.handle_guess(1, "PlayerOne", "Test Answer")
         self.assertEqual(self.data_manager.read_guess_history(user_id="1"), [])
 

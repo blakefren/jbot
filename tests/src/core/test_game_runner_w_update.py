@@ -41,9 +41,6 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
             "JBOT_EMOJI_STREAK": "🔥",
             "JBOT_EMOJI_STREAK_BROKEN": "💔",
             "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_SILENCED": "🤐",
-            "JBOT_EMOJI_STOLEN_FROM": "💸",
-            "JBOT_EMOJI_STEALING": "💰",
             "JBOT_EMOJI_REST": "😴",
         }
         self.mock_config_instance.get.side_effect = lambda k, d=None: self.defaults.get(

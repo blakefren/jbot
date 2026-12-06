@@ -165,29 +165,6 @@ class ScoreCalculator:
             return 0
         return min(streak_length * self.streak_per_day, self.streak_cap)
 
-    def pop_stealable_bonuses(self, bonuses: dict) -> int:
-        """Remove stealable bonus entries from the dict and return their total value.
-
-        All bonuses except streak are stealable. Alias keys (first_try, fastest)
-        are removed but not counted when their canonical equivalents (try_1, fastest_1)
-        are present, to avoid double-counting.
-        """
-        NON_STEALABLE = {self.KEY_STREAK, self.KEY_CROWD_WISDOM, self.KEY_REST}
-        stealable = 0
-        to_remove = []
-        for key, val in list(bonuses.items()):
-            if any(key == ns or key.startswith(ns + "_") for ns in NON_STEALABLE):
-                continue
-            to_remove.append(key)
-            if key == self.KEY_FIRST_TRY and "try_1" in bonuses:
-                continue  # alias — remove but don't double-count
-            if key == self.KEY_FASTEST and "fastest_1" in bonuses:
-                continue  # alias — remove but don't double-count
-            stealable += val
-        for key in to_remove:
-            bonuses.pop(key, None)
-        return stealable
-
     def get_crowd_wisdom_multiplier(
         self, correct_solvers: int, active_participants: int
     ) -> float:

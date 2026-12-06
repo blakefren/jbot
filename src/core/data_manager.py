@@ -529,7 +529,7 @@ class DataManager:
         self._db.execute_update(
             "UPDATE powerup_usage SET question_id = NULL, event_sequence = NULL "
             "WHERE question_id = ? AND powerup_type IN "
-            "('jinx_preload', 'steal_preload', 'insure_preload')",
+            "('jinx_preload', 'insure_preload')",
             (daily_question_id,),
         )
 
@@ -986,7 +986,7 @@ class DataManager:
         rows = self._db.execute_query(
             "SELECT * FROM powerup_usage"
             " WHERE question_id IS NULL AND powerup_type IN"
-            " ('jinx_preload', 'steal_preload', 'insure_preload')"
+            " ('jinx_preload', 'insure_preload')"
             " ORDER BY id"
         )
         return list(rows) if rows else []

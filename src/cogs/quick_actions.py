@@ -153,79 +153,6 @@ class JinxSelectView(discord.ui.View):
             )
 
 
-class StealSelectView(discord.ui.View):
-    """Sub-view with StringSelect to choose an eligible player to steal from.
-
-    Options are filtered to only show players who:
-    - Are not already targeted for steal
-    - Are not resting
-    - The thief hasn't been attacked by (retaliation block)
-    """
-
-    def __init__(self, bot, thief_id: str):
-        super().__init__(timeout=None)
-        self.bot = bot
-        self.thief_id = thief_id
-
-        # Get valid targets and build options
-        manager = self.bot.game.managers.get("powerup")
-        valid_targets = (
-            manager.get_valid_steal_targets(thief_id, self.bot.game.daily_question_id)
-            if manager
-            else []
-        )
-
-        # Build select options from valid targets
-        options = [
-            discord.SelectOption(label=name, value=player_id)
-            for player_id, name in valid_targets
-        ]
-
-        # Create the select if there are valid targets
-        if options:
-            self.select.options = options
-        else:
-            # Disable the view if no valid targets
-            self.select.disabled = True
-
-    @discord.ui.select(
-        cls=discord.ui.Select,
-        placeholder="Choose a player to steal from...",
-        min_values=1,
-        max_values=1,
-        custom_id="steal_string_select",
-    )
-    async def select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        """Handle player selection for steal."""
-        await interaction.response.defer(ephemeral=True)
-
-        if not select.values:
-            await interaction.followup.send("No player selected.", ephemeral=True)
-            return
-
-        target_id = select.values[0]
-
-        try:
-            manager = self.bot.game.managers.get("powerup")
-            if not manager:
-                await interaction.followup.send(
-                    "Power-ups are not available.", ephemeral=True
-                )
-                return
-
-            result = manager.steal(
-                str(interaction.user.id), target_id, self.bot.game.daily_question_id
-            )
-            await _send_power_result(interaction, result)
-        except PowerUpError as e:
-            await interaction.followup.send(str(e), ephemeral=True)
-        except Exception as e:
-            logging.error(f"Error processing steal: {e}")
-            await interaction.followup.send(
-                "An error occurred. Please try again later.", ephemeral=True
-            )
-
-
 class InsureConfirmationView(discord.ui.View):
     """Sub-view with confirmation button for the insure power-up."""
 
@@ -701,21 +628,14 @@ class GameActionView(discord.ui.View):
             )
             return
 
-        # Early check: can the player answer (not jinxed before hint, not resting)?
+        # Early check: can the player answer (not resting)?
         manager = self.bot.game.managers.get("powerup")
         if manager:
-            # Check if hint has been sent to properly validate jinxed players
-            hint_timestamp = self.bot.game.data_manager.get_hint_sent_timestamp(
-                self.bot.game.daily_question_id
-            )
-            hint_sent = hint_timestamp is not None
-            can_answer, reason = manager.can_answer(
-                str(interaction.user.id), hint_sent=hint_sent
-            )
+            can_answer, reason = manager.can_answer(str(interaction.user.id))
             if not can_answer:
-                emoji_silenced = ConfigReader().get("JBOT_EMOJI_SILENCED", "🤐")
+                emoji_rest = ConfigReader().get("JBOT_EMOJI_REST", "😴")
                 await interaction.response.send_message(
-                    f"{emoji_silenced} {reason}", ephemeral=True
+                    f"{emoji_rest} {reason}", ephemeral=True
                 )
                 return
 
