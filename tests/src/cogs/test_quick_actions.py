@@ -8,6 +8,7 @@ from src.cogs.quick_actions import (
     AddAnswerConfirmationView,
     AdminMenuView,
     AnswerModal,
+    EveningActionView,
     GameActionView,
     InsureConfirmationView,
     JinxSelectView,
@@ -20,6 +21,7 @@ from src.core.guess_display import ALREADY_SOLVED_MESSAGE
 from src.core.powerup import (
     COMBAT_USED_MESSAGE,
     INSURANCE_FRAUD_MESSAGE,
+    OVERLOAD_QUEUED_MESSAGE,
     RESTING_INSURE_MESSAGE,
 )
 from tests.src.cogs._game_stack import build_game_stack
@@ -816,6 +818,108 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
 
         self.assertIsInstance(
             interaction.followup.send_modal.call_args.args[0], RefundModal
+        )
+
+
+class TestEveningActionView(QuickActionTestCase):
+    """Tests for EveningActionView (overnight preload buttons + admin button)."""
+
+    def _button(self, custom_id, view=None):
+        return find_child(view or EveningActionView(self.bot), custom_id)
+
+    async def test_view_persistent(self):
+        view = EveningActionView(self.bot)
+        self.assertIsNone(view.timeout)
+
+    async def test_view_has_only_preload_and_admin_buttons(self):
+        view = EveningActionView(self.bot)
+        custom_ids = {
+            item.custom_id for item in view.children if hasattr(item, "custom_id")
+        }
+        self.assertEqual(
+            custom_ids,
+            {
+                "trivia:evening:jinx",
+                "trivia:evening:insure",
+                "trivia:evening:admin",
+            },
+        )
+        self.assertIn("Jinx", find_child(view, "trivia:evening:jinx").label)
+        self.assertIn("Insure", find_child(view, "trivia:evening:insure").label)
+        self.assertEqual(find_child(view, "trivia:evening:admin").label, "⚙️ Admin")
+
+    async def test_jinx_button_overnight_preload_flow(self):
+        self.game.end_daily_game()
+        self.player_manager.set_streak("123", 3)
+
+        interaction = make_interaction(123)
+        await self._button("trivia:evening:jinx").callback(interaction)
+
+        view = interaction.response.send_message.call_args.kwargs["view"]
+        self.assertIsInstance(view, JinxSelectView)
+        self.assertEqual([option.value for option in view.select.options], ["456"])
+
+        select = find_child(view, "jinx_string_select")
+        select._values = ["456"]
+        select_interaction = make_interaction(123)
+        await select.callback(select_interaction)
+
+        pending = self.data_manager.get_pending_powerups()
+        self.assertEqual(
+            [(r["user_id"], r["powerup_type"], r["target_user_id"]) for r in pending],
+            [("123", "jinx_preload", "456")],
+        )
+        select_interaction.channel.send.assert_not_awaited()
+
+        # Second click blocks because a preload is already queued.
+        second_interaction = make_interaction(123)
+        await self._button("trivia:evening:jinx").callback(second_interaction)
+        second_interaction.response.send_message.assert_called_once_with(
+            OVERLOAD_QUEUED_MESSAGE, ephemeral=True
+        )
+
+    async def test_insure_button_overnight_preload_flow(self):
+        self.game.end_daily_game()
+        self.player_manager.set_streak("123", 2)
+
+        interaction = make_interaction(123)
+        await self._button("trivia:evening:insure").callback(interaction)
+
+        view = interaction.response.send_message.call_args.kwargs["view"]
+        self.assertIsInstance(view, InsureConfirmationView)
+
+        confirm = find_child(view, "insure_confirm")
+        confirm_interaction = make_interaction(123)
+        await confirm.callback(confirm_interaction)
+
+        pending = self.data_manager.get_pending_powerups()
+        self.assertEqual(
+            [(r["user_id"], r["powerup_type"], r["target_user_id"]) for r in pending],
+            [("123", "insure_preload", None)],
+        )
+        confirm_interaction.channel.send.assert_not_awaited()
+
+        # Second click blocks because a preload is already queued.
+        second_interaction = make_interaction(123)
+        await self._button("trivia:evening:insure").callback(second_interaction)
+        second_interaction.response.send_message.assert_called_once_with(
+            OVERLOAD_QUEUED_MESSAGE, ephemeral=True
+        )
+
+    async def test_admin_button_permission_denied_and_allowed(self):
+        non_admin = AsyncMock()
+        non_admin.user.guild_permissions.administrator = False
+        await self._button("trivia:evening:admin").callback(non_admin)
+        non_admin.response.send_message.assert_called_once_with(
+            "You don't have permission to access admin functions.", ephemeral=True
+        )
+
+        admin = AsyncMock()
+        admin.user.guild_permissions.administrator = True
+        await self._button("trivia:evening:admin").callback(admin)
+        admin.response.send_message.assert_called_once()
+        self.assertIsInstance(
+            admin.response.send_message.call_args.kwargs["view"], AdminMenuView
         )
 
 

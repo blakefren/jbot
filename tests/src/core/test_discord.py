@@ -12,6 +12,7 @@ project_root = os.path.abspath(
 sys.path.insert(0, project_root)
 
 from data.readers.question import Question
+from src.cogs.quick_actions import EveningActionView, GameActionView
 from src.core.discord import (
     DiscordBot,
     AUTO_SKIP_TIME,
@@ -260,7 +261,8 @@ class TestDiscordBotTasks(DiscordBotTestCase):
 
         with (
             patch("src.core.discord.os.path.exists", return_value=False),
-            patch("src.core.discord.GameActionView") as view_class,
+            patch("src.core.discord.GameActionView") as game_view_class,
+            patch("src.core.discord.EveningActionView") as evening_view_class,
             patch(
                 "src.core.discord.MORNING_TIME",
                 datetime.time.min.replace(tzinfo=TIMEZONE),
@@ -272,8 +274,14 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         ):
             await DiscordBot.on_ready(self.bot)
 
-        view_class.assert_called_once_with(self.bot)
-        self.bot.add_view.assert_called_once_with(view_class.return_value)
+        game_view_class.assert_called_once_with(self.bot)
+        evening_view_class.assert_called_once_with(self.bot)
+        self.bot.add_view.assert_has_calls(
+            [
+                call(game_view_class.return_value),
+                call(evening_view_class.return_value),
+            ]
+        )
         for task_name in task_names:
             getattr(self.bot, task_name).start.assert_called_once()
         self.assertEqual(self.game.daily_q.question, "What is 2 + 2?")
@@ -302,6 +310,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
             patch("src.core.discord.os.remove") as remove,
             patch("builtins.open", unittest.mock.mock_open(read_data="123,456")),
             patch("src.core.discord.GameActionView"),
+            patch("src.core.discord.EveningActionView"),
         ):
             await DiscordBot.on_ready(self.bot)
 
@@ -500,6 +509,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         status, kwargs, content = captured[0]
         self.assertEqual(status, "evening_message")
         self.assertTrue(kwargs["send_leaderboard"])
+        self.assertIs(kwargs["view_class"], EveningActionView)
         self.assertIn("Answer:", content)
 
         self.assertIsNone(self.game.daily_q)
@@ -831,6 +841,36 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         leaderboard_text = self.bot.send_message.await_args_list[1].args[0]
         self.assertIn(season.season_name, leaderboard_text)
         self.assertNotIn("All-Time", leaderboard_text)
+
+    async def test_send_daily_message_with_evening_view_class(self):
+        """Channel subscribers receive EveningActionView on evening messages; DMs and leaderboards do not."""
+        self._subscribe(
+            Subscriber(sub_id=1, is_channel=False, display_name="User1"),
+            Subscriber(sub_id=2, is_channel=True, display_name="Channel1"),
+        )
+        self.bot.config.get.return_value = None
+        self.bot.send_message = AsyncMock()
+        content_getter = MagicMock(return_value="Evening Content")
+
+        await self.bot._send_daily_message_to_all_subscribers(
+            content_getter,
+            "evening_message",
+            send_leaderboard=True,
+            view_class=EveningActionView,
+        )
+
+        # Each subscriber gets 2 messages (evening content + leaderboard)
+        self.assertEqual(self.bot.send_message.await_count, 4)
+        by_target = {1: [], 2: []}
+        for c in self.bot.send_message.await_args_list:
+            by_target[c.kwargs["target_id"]].append(c)
+
+        # DM subscriber gets no view on either message
+        self.assertIsNone(by_target[1][0].kwargs["view"])
+        self.assertIsNone(by_target[1][1].kwargs["view"])
+        # Channel subscriber gets EveningActionView on evening content, None on leaderboard
+        self.assertIsInstance(by_target[2][0].kwargs["view"], EveningActionView)
+        self.assertIsNone(by_target[2][1].kwargs["view"])
 
     async def test_on_message_ignore_bot(self):
         """Test that on_message ignores messages from the bot itself."""

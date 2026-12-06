@@ -62,7 +62,7 @@ Answering correctly every day builds a streak. **Miss a day and your streak rese
 
 ## ⚡ Power-ups
 
-You get **one combat power-up per day** — **jinx** (offense) or **insure** (defense). **Rest is independent** and can be used alongside a combat power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question.
+You get **one combat power-up per day** — **jinx** (offense) or **insure** (defense). **Rest is independent** and can be used alongside a combat power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question using the buttons on the evening message or `/power` commands.
 
 ---
 

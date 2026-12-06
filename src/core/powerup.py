@@ -183,11 +183,11 @@ class PowerUpManager(BaseManager):
         Check if a player can use their daily combat power-up (jinx or insure).
         Returns (bool, reason).
         """
+        if question_id is None and self.data_manager.get_pending_powerup(player_id):
+            return False, OVERLOAD_QUEUED_MESSAGE
         state = self._get_daily_state(player_id)
         if state.attack_powerup_used_today:
             return False, COMBAT_USED_MESSAGE
-        if question_id is None and self.data_manager.get_pending_powerup(player_id):
-            return False, OVERLOAD_QUEUED_MESSAGE
         return True, ""
 
     def can_jinx(

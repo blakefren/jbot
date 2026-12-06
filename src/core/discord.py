@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 
 from src.cfg.main import ConfigReader
-from src.cogs.quick_actions import GameActionView
+from src.cogs.quick_actions import EveningActionView, GameActionView
 import sys
 
 # Add the project root to the Python path
@@ -161,6 +161,7 @@ class DiscordBot(commands.Bot):
 
         # Register persistent views for buttons
         self.add_view(GameActionView(self))
+        self.add_view(EveningActionView(self))
 
         # Start the tasks
         if not self.prepare_daily_question_task.is_running():
@@ -417,6 +418,7 @@ class DiscordBot(commands.Bot):
                     send_leaderboard=True,
                     requires_guild=True,
                     show_daily_bonuses=True,
+                    view_class=EveningActionView,
                 )
             except Exception as e:
                 self._log_task_error(e, "evening_message_task - send_message")
@@ -544,6 +546,7 @@ class DiscordBot(commands.Bot):
         requires_guild: bool = False,
         show_daily_bonuses: bool = False,
         include_answer_button: bool = False,
+        view_class=None,
     ):
         """Helper function to send a daily message to all subscribers."""
         logging.debug(f"DiscordBot._send_daily_message_to_all_subscribers")
@@ -576,10 +579,13 @@ class DiscordBot(commands.Bot):
                     guild, show_daily_bonuses=show_daily_bonuses
                 )
 
-            # Prepare view for button if this is a channel message
+            # Prepare view for buttons if this is a channel message
             view = None
-            if include_answer_button and sub.is_channel:
-                view = GameActionView(self)
+            if sub.is_channel:
+                if view_class is not None:
+                    view = view_class(self)
+                elif include_answer_button:
+                    view = GameActionView(self)
 
             await self.send_message(
                 content,
