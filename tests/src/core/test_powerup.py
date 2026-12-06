@@ -502,8 +502,35 @@ class TestInsureBehavior(_PowerUpManagerTests):
         self.assertFalse(self.manager._get_daily_state("1").is_insured)
         self.assertEqual(self.players["1"].answer_streak, 3)
 
-    def test_insurance_fraud_after_being_jinxed(self):
+    def test_insure_allowed_after_unlanded_forward_jinx_halves_transfer(self):
         self.manager.jinx("1", "2", self.qid)
+        # Wrong guess still hasn't landed the jinx publicly.
+        self.manager.on_guess(
+            GuessContext(2, "P2", "wrong", False, points_earned=0, bonus_values={})
+        )
+        self.assertTrue(self.manager.can_insure("2", self.qid)[0])
+
+        msg = self.manager.insure("2", self.qid)
+        self.assertIn("insured", msg)
+        self.assertTrue(self.manager._get_daily_state("2").is_insured)
+        self.assertEqual(self.players["2"].answer_streak, 4)
+
+        msgs = self.manager.on_guess(
+            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
+        )
+        # 12.5% of 100, rounded down to whole points
+        self.assertEqual(self.players["1"].score, 112)
+        self.assertEqual(self.players["2"].score, 88)
+        self.assertTrue(any("12.5" in m for m in msgs))
+
+    def test_insurance_fraud_after_forward_jinx_lands(self):
+        self.manager.jinx("1", "2", self.qid)
+        self.manager.on_guess(
+            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
+        )
+        can_insure, reason = self.manager.can_insure("2", self.qid)
+        self.assertFalse(can_insure)
+        self.assertEqual(reason, INSURANCE_FRAUD_MESSAGE)
         with self.assertRaises(PowerUpError) as cm:
             self.manager.insure("2", self.qid)
         self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
@@ -512,12 +539,25 @@ class TestInsureBehavior(_PowerUpManagerTests):
         self.assertEqual(self.players["2"].answer_streak, 5)
         self.assertEqual(len(self.stack.usages()), 1)
 
-    def test_insurance_fraud_still_applies_after_resting_away_the_jinx(self):
+    def test_insurance_fraud_after_retroactive_jinx_lands(self):
+        self.manager.on_guess(
+            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
+        )
+        self.manager.jinx("1", "2", self.qid)
+        can_insure, reason = self.manager.can_insure("2", self.qid)
+        self.assertFalse(can_insure)
+        self.assertEqual(reason, INSURANCE_FRAUD_MESSAGE)
+        with self.assertRaises(PowerUpError) as cm:
+            self.manager.insure("2", self.qid)
+        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+        self.assertFalse(self.manager._get_daily_state("2").is_insured)
+
+    def test_insure_blocked_as_resting_after_resting_away_jinx(self):
         self.manager.jinx("1", "2", self.qid)
         self.manager.rest("2", self.qid, "Ans")
         with self.assertRaises(PowerUpError) as cm:
             self.manager.insure("2", self.qid)
-        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+        self.assertEqual(str(cm.exception), RESTING_INSURE_MESSAGE)
 
     def test_insure_before_jinx_halves_forward_transfer(self):
         self.manager.insure("2", self.qid)
@@ -567,19 +607,52 @@ class TestInsureBehavior(_PowerUpManagerTests):
             self.manager.insure("1", None)
         self.assertIn("already have a powerup queued", str(cm.exception))
 
-    def test_overnight_insure_fraud_when_jinx_preloaded_against_player(self):
-        self.manager.jinx("1", "2", None)
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.insure("2", None)
-        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+    def test_overnight_jinx_and_insure_preload_both_take_effect_either_order(self):
+        for jinx_first in (True, False):
+            with self.subTest(jinx_first=jinx_first):
+                self.setUp()
+                if jinx_first:
+                    self.manager.jinx("1", "2", None)
+                    msg = self.manager.insure("2", None)
+                    self.assertIn("queued", msg)
+                else:
+                    msg = self.manager.insure("2", None)
+                    self.assertIn("queued", msg)
+                    self.manager.jinx("1", "2", None)
 
-    def test_hydrated_overnight_jinx_blocks_daytime_insure(self):
+                self.manager.reset_daily_state()
+                self.manager.hydrate_pending_powerups(self.qid)
+
+                self.assertEqual(self.manager._get_daily_state("2").jinxed_by, "1")
+                self.assertTrue(self.manager._get_daily_state("2").is_insured)
+                self.assertEqual(self.players["1"].answer_streak, 1)
+                self.assertEqual(self.players["2"].answer_streak, 4)
+
+                msgs = self.manager.on_guess(
+                    GuessContext(
+                        2, "P2", "ans", True, points_earned=100, bonus_values={}
+                    )
+                )
+                # Both preloads took effect: 12.5% mitigated share
+                self.assertEqual(self.players["1"].score, 112)
+                self.assertEqual(self.players["2"].score, 88)
+                self.assertTrue(any("12.5" in m for m in msgs))
+
+    def test_hydrated_overnight_jinx_allows_daytime_insure_before_answering(self):
         self.manager.jinx("1", "2", None)
         self.manager.reset_daily_state()
         self.manager.hydrate_pending_powerups(self.qid)
-        with self.assertRaises(PowerUpError) as cm:
-            self.manager.insure("2", self.qid)
-        self.assertEqual(str(cm.exception), INSURANCE_FRAUD_MESSAGE)
+
+        msg = self.manager.insure("2", self.qid)
+        self.assertIn("insured", msg)
+        self.assertTrue(self.manager._get_daily_state("2").is_insured)
+        self.assertEqual(self.players["2"].answer_streak, 4)
+
+        self.manager.on_guess(
+            GuessContext(2, "P2", "ans", True, points_earned=100, bonus_values={})
+        )
+        self.assertEqual(self.players["1"].score, 112)
+        self.assertEqual(self.players["2"].score, 88)
 
     def test_insure_rolls_back_when_persistence_fails(self):
         before = self.manager.snapshot_transaction_state()
@@ -786,7 +859,7 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
         self.assertTrue(can_use)
 
     def test_overnight_restart_checks_persisted_pending_powerups(self):
-        """After an overnight restart (empty daily_state), pending DB rows block duplicate/fraud use."""
+        """After an overnight restart (empty daily_state), pending DB rows still block duplicate use."""
         self.manager.jinx("1", "2", None)
         self.manager.reset_daily_state()
 
@@ -794,9 +867,9 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
         self.assertFalse(can_use)
         self.assertIn("already have a powerup queued", reason)
 
-        can_insure, fraud_reason = self.manager.can_insure("2", question_id=None)
-        self.assertFalse(can_insure)
-        self.assertEqual(fraud_reason, INSURANCE_FRAUD_MESSAGE)
+        # Unlanded overnight jinx does not block the target from preloading insurance.
+        can_insure, _ = self.manager.can_insure("2", question_id=None)
+        self.assertTrue(can_insure)
 
 
 # ---------------------------------------------------------------------------

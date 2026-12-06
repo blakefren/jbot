@@ -230,8 +230,30 @@ class TestLiveReplayParity(unittest.TestCase):
         self._assert_live_replay_parity()
         self.assertTrue(self.powerup_manager.daily_state["1"].is_insured)
 
-    def test_rejected_replay_insure_after_jinx_changes_nothing(self):
+    def test_forward_jinx_then_insure_before_answering_matches_replay(self):
         self._powerup("jinx", "1", "2")
+        self._powerup("insure", "2")
+        self._guess("2", "4")
+
+        self._assert_live_replay_parity()
+        self.assertTrue(self.powerup_manager.daily_state["2"].is_insured)
+        self.assertEqual(self._player("2").answer_streak, 2)
+        self.assertGreater(self._player("1").score, 100)
+
+    def test_overnight_jinx_and_insure_preload_matches_replay(self):
+        self.powerup_manager.jinx("1", "2", None)
+        self.powerup_manager.insure("2", None)
+        self.powerup_manager.reset_daily_state()
+        self.powerup_manager.hydrate_pending_powerups(self.question_id)
+        self._guess("2", "4")
+
+        self._assert_live_replay_parity()
+        self.assertTrue(self.powerup_manager.daily_state["2"].is_insured)
+        self.assertEqual(self.powerup_manager.daily_state["2"].jinxed_by, "1")
+
+    def test_rejected_replay_insure_after_landed_jinx_changes_nothing(self):
+        self._powerup("jinx", "1", "2")
+        self._guess("2", "4")
         events = self.events
         events.append(
             PowerUpEvent(
@@ -253,7 +275,7 @@ class TestLiveReplayParity(unittest.TestCase):
         replay = simulator.run(apply_end_of_day=False)
 
         self.assertFalse(simulator.daily_state["2"].is_insured)
-        self.assertEqual(replay["2"]["final_streak"], 2)
+        self.assertEqual(replay["2"]["final_streak"], 3)
 
     def test_incorrect_guess_without_powerups_matches_replay(self):
         self._guess("2", "wrong")

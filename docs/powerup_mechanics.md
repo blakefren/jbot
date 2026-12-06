@@ -85,7 +85,7 @@ attacker_user_id TEXT
 
 These apply to all three power-ups unless a path explicitly overrides them.
 
-1. **Combat power-ups are mutually exclusive**: A player can use only one combat power-up (jinx or insure) per day. Rest is independent and can be used alongside a combat power-up, except that a player who is already resting cannot buy insurance (`rest -> insure` has no possible benefit and is blocked). Insurance can't be bought once the player has been jinxed that day ("insurance fraud", even if they later rested away the jinx); a jinx may still land on an already-insured player, which halves its share (`JBOT_INSURE_JINX_MITIGATION`). An unattacked, insured solver earns `JBOT_INSURE_UNATTACKED_BONUS` at end of day before Crowd Wisdom is calculated (so Crowd Wisdom multiplies it).
+1. **Combat power-ups are mutually exclusive**: A player can use only one combat power-up (jinx or insure) per day. Rest is independent and can be used alongside a combat power-up, except that a player who is already resting cannot buy insurance (`rest -> insure` has no possible benefit and is blocked). Insurance can't be bought once a jinx has already landed on the player publicly ("insurance fraud", i.e. they have been jinxed AND have answered correctly); buying insurance while a forward/preloaded jinx is still unlanded is allowed and halves the jinx share when it later lands (`JBOT_INSURE_JINX_MITIGATION`). A jinx may also land on an already-insured player with the same halved share. An unattacked, insured solver earns `JBOT_INSURE_UNATTACKED_BONUS` at end of day before Crowd Wisdom is calculated (so Crowd Wisdom multiplies it).
 2. **No self-targeting**: Jinx requires a different player as the target.
 3. **One jinx per target**: A player cannot be jinxed twice in one day.
 4. **Target must be a registered player**.
@@ -146,7 +146,7 @@ Players can invoke `/power jinx` or `/power insure` **overnight** (when no quest
 
 **At command time (overnight)**:
 
-- Eligibility is validated against both in-memory state and persisted `question_id IS NULL` rows (required streak days, one queued power-up per player, no duplicate jinx on the same target, no retaliation, no insurance fraud).
+- Eligibility is validated against both in-memory state and persisted `question_id IS NULL` rows (required streak days, one queued power-up per player, no duplicate jinx on the same target, no retaliation). Because no jinx can have landed overnight, `jinx_preload` and `insure_preload` on the same target are both allowed regardless of order.
 - The power-up is logged to `powerup_usage` (`jinx_preload` or `insure_preload`) with `question_id = NULL`.
 - The streak cost is **not** deducted yet.
 
@@ -154,7 +154,7 @@ Players can invoke `/power jinx` or `/power insure` **overnight** (when no quest
 
 - Pending preload rows are re-validated in insertion order against current player streaks and state (protecting against overnight streak resets such as monthly season rollovers or conflicting rows).
 - Valid rows are promoted to the new `question_id`, assigned a deterministic `event_sequence`, applied to `daily_state` as early-forward transitions, and have their streak costs deducted immediately.
-- Invalid or conflicting preload rows (for example `streak < cost` after a season rollover, retaliation conflict, or insurance fraud) are logged and deleted so morning question setup never aborts and rejected rows never appear on leaderboard badges or replay.
+- Invalid or conflicting preload rows (for example `streak < cost` after a season rollover or retaliation conflict) are logged and deleted so morning question setup never aborts and rejected rows never appear on leaderboard badges or replay.
 
 ---
 
@@ -258,14 +258,14 @@ Spend `JBOT_INSURE_STREAK_COST` (default 1) streak day to hedge against incoming
 
 - Player has not used a combat power-up (`jinx` or `insure`) today (or queued one overnight).
 - Player has at least `JBOT_INSURE_STREAK_COST` streak day(s).
-- Player has **not** already been attacked today (`state.attacked_by` is empty, and no pending `jinx_preload` targets them overnight) — buying insurance after being targeted is rejected as **insurance fraud**.
+- Player has **not** already been hit by a landed jinx today (`state.attacked_by` is non-empty AND `state.is_correct` is true) — buying insurance after a jinx has publicly landed is rejected as **insurance fraud**. If a forward or preloaded jinx is pending and the player has not yet answered correctly, buying insurance is allowed (and does not reveal the pending jinx).
 - Player is **not** resting today (`rest -> insure` is blocked).
 
 ### Effects & Settlement Order
 
 1. **Private activation**: Replies are always ephemeral so attackers cannot see who is insured until a jinx resolves or the evening leaderboard posts `🛡️` (active/mitigated) or `💰` (unattacked payout) badges.
 2. **Streak cost & late-day symmetry**: Deducts `JBOT_INSURE_STREAK_COST` (default 1) streak day immediately (or at morning hydration for `insure_preload`). If the player has already answered today, their earned streak bonus is recalculated downward immediately.
-3. **If jinxed (`insure -> jinx`)**: Reduces the attacker's siphon ratio by `JBOT_INSURE_JINX_MITIGATION` (default `0.5`, cutting `25%` to `12.5%`). No end-of-day flat bonus is paid.
+3. **If jinxed (`insure -> jinx`, or unlanded `jinx -> insure -> solve`)**: Reduces the attacker's siphon ratio by `JBOT_INSURE_JINX_MITIGATION` (default `0.5`, cutting `25%` to `12.5%`). No end-of-day flat bonus is paid.
 4. **If never attacked (`not state.attacked_by`) and correct (`state.is_correct`)**: Credits a flat `+JBOT_INSURE_UNATTACKED_BONUS` (default `+15` pts) at end of day **before** Crowd Wisdom runs, so:
    - Crowd Wisdom multiplies `(daytime score_earned + 15)`, and
    - Evening roles (`RolesGameMode`) and the 8 PM evening leaderboard include both the `+15` payout and any Crowd Wisdom amplification.
@@ -279,7 +279,9 @@ Spend `JBOT_INSURE_STREAK_COST` (default 1) streak day to hedge against incoming
 | Insure -> solve -> never attacked (all players solved) | `+15` pts credited before evening roles/leaderboard |
 | Insure -> solve -> never attacked (sole solver of 2 active, +100% CW) | `+15` pts added to `score_earned`, then Crowd Wisdom doubles `(daytime + 15)` |
 | Insure -> jinxed -> solve | Jinx takes 12.5% instead of 25%; no `+15` EOD bonus |
-| Jinxed -> try to insure (even after resting) | Blocked — `INSURANCE_FRAUD_MESSAGE` |
+| Forward/preloaded jinx -> insure -> solve | Allowed — jinx had not landed yet; jinx takes 12.5% instead of 25%; no `+15` EOD bonus |
+| Landed jinx (forward + solve, or solve + retroactive jinx) -> try to insure | Blocked — `INSURANCE_FRAUD_MESSAGE` |
+| Forward jinx -> rest -> try to insure | Blocked — `RESTING_INSURE_MESSAGE` |
 | Rest -> try to insure | Blocked — `RESTING_INSURE_MESSAGE` |
 | Insure -> rest | Allowed — 1 streak day spent, streak frozen, no `+15` EOD bonus |
 
@@ -298,7 +300,8 @@ Here we explicitly define some more complex interactions for multiple power-ups 
 | Rested player tries to insure | Attempt blocked — resting players cannot be jinxed or earn the EOD bonus | rest -> insure (blocked) |
 | Insured player rests | Allowed — 1 streak day remains paid, streak frozen, no `+15` EOD bonus | insure -> rest |
 | Insured player is jinxed | Allowed — jinx share halved from 25% to 12.5%; no `+15` EOD bonus | insure -> jinx |
-| Jinxed player tries to insure | Blocked — insurance fraud (even if player rested after being jinxed) | jinx -> insure (blocked) |
+| Unlanded forward/preloaded jinx, then target insures before solving | Allowed — both take effect; jinx share halved from 25% to 12.5%; no `+15` EOD bonus | jinx -> insure -> solve |
+| Player hit by landed jinx tries to insure | Blocked — insurance fraud (jinx already landed publicly) | jinx + solve -> insure (blocked) |
 | Players A and B both try to jinx target C | Second attempt blocked — C already jinxed | A jinx C -> B jinx C (blocked) |
 | Player A jinxes B, then rests | Allowed — rest is independent; A paid 2 streak days, rest multiplier stacks for tomorrow | A jinx B -> A rest |
 | Player A rests, then jinxes B | Allowed — rest is independent; A pays 2 streak days, rest multiplier stacks for tomorrow | A rest -> A jinx B |
@@ -324,7 +327,7 @@ answer changes via `/admin add_answer`) recalculate scores accurately.
 |---|---|
 | `rest` | Rest applied; pending attacks cancelled |
 | `jinx`, `jinx_late`, `jinx_preload` | Streak cost charged (with late-day streak bonus recalculation if already correct); jinx applied (forward or retroactive based on target state at replay time) |
-| `insure`, `insure_preload` | Rejected if `is_resting` or `attacked_by`; otherwise streak cost charged (with late-day streak bonus recalculation if already correct) and `is_insured = True` |
+| `insure`, `insure_preload` | Rejected if `is_resting` or (`attacked_by` and `is_correct`); otherwise streak cost charged (with late-day streak bonus recalculation if already correct) and `is_insured = True` |
 | `rest_wakeup`, `crowd_wisdom`, `insure_bonus` | Skipped — derived markers recomputed during `handle_guess` / `end_of_day` |
 
 ### Streak Deduction Replay

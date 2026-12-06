@@ -122,13 +122,13 @@ class TestHydration(unittest.TestCase):
         self.assertEqual(stack.usages(), [])
 
     def test_hydrate_skips_and_deletes_conflicting_preloads_without_aborting(self):
-        """Conflicting jinx/insure preloads are discarded cleanly so valid preloads still hydrate."""
+        """Conflicting jinx preloads are discarded cleanly while valid jinx and insure preloads hydrate."""
         manager, stack = _make_manager(self)
         # 1. Valid jinx: attacker -> target
         stack.data_manager.log_powerup_usage("attacker", "jinx_preload", "target", None)
         # 2. Conflicting retaliatory jinx: target -> attacker
         stack.data_manager.log_powerup_usage("target", "jinx_preload", "attacker", None)
-        # 3. Conflicting insurance fraud: target tries to insure after being jinxed
+        # 3. Valid insure: target insures even though attacker preloaded a jinx
         stack.data_manager.log_powerup_usage("target", "insure_preload", None, None)
         # 4. Valid insure: third insures
         stack.data_manager.log_powerup_usage("third", "insure_preload", None, None)
@@ -137,15 +137,16 @@ class TestHydration(unittest.TestCase):
         manager.hydrate_pending_powerups(question_id=next_day_id)
 
         self.assertEqual(manager._get_daily_state("target").jinxed_by, "attacker")
-        self.assertFalse(manager._get_daily_state("target").is_insured)
+        self.assertTrue(manager._get_daily_state("target").is_insured)
         self.assertIsNone(manager._get_daily_state("attacker").jinxed_by)
         self.assertTrue(manager._get_daily_state("third").is_insured)
-        self.assertEqual(stack.players["target"].answer_streak, 4)
+        self.assertEqual(stack.players["target"].answer_streak, 3)
         self.assertEqual(stack.players["third"].answer_streak, 2)
         self.assertEqual(
             stack.usages(),
             [
                 ("attacker", "jinx_preload", "target", next_day_id),
+                ("target", "insure_preload", None, next_day_id),
                 ("third", "insure_preload", None, next_day_id),
             ],
         )

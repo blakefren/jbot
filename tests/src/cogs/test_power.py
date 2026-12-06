@@ -121,8 +121,9 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.assertIn("insured", args[0])
         self.assertIs(kwargs["ephemeral"], True)
 
-    async def test_insure_after_being_jinxed_is_insurance_fraud(self):
+    async def test_insure_after_landed_jinx_is_insurance_fraud(self):
         self.player_manager.set_streak("456", 8)
+        self.powerups._get_daily_state("123").is_correct = True
         self.powerups.jinx("456", "123", self.game.daily_question_id)
 
         await self.cog.insure.callback(self.cog, self.ctx)

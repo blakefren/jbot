@@ -257,7 +257,7 @@ class DailyGameReducer:
 
         if event.powerup_type in INSURE_TYPES:
             state = self._get_state(draft, user_id)
-            if state.attacked_by:
+            if state.attacked_by and state.is_correct:
                 return ReducerResult(
                     draft.states,
                     PowerUpTransition(rejection_reason="insurance_fraud"),
@@ -407,6 +407,15 @@ class DailyGameReducer:
         """Return whether the target has already attacked the attacker today."""
         state = daily_state.get(str(attacker_id))
         return state is not None and str(target_id) in state.attacked_by
+
+    def is_insurance_fraud(
+        self,
+        daily_state: Mapping[str, DailyPlayerState],
+        player_id: str,
+    ) -> bool:
+        """Return whether a jinx has already publicly landed on the player today."""
+        state = daily_state.get(str(player_id))
+        return state is not None and bool(state.attacked_by) and state.is_correct
 
     @staticmethod
     def _get_state(draft: _DraftState, player_id: str) -> DailyPlayerState:

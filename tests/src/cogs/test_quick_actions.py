@@ -538,6 +538,7 @@ class TestQuickActionPowerupCallbacks(QuickActionTestCase):
         interaction.channel.send.assert_not_awaited()
 
     async def test_insure_confirmation_reports_fraud_and_missing_manager(self):
+        self.powerups._get_daily_state("target").is_correct = True
         self.powerups.jinx("attacker", "target", self.game.daily_question_id)
         button = find_child(InsureConfirmationView(self.bot), "insure_confirm")
         interaction = make_interaction("target")

@@ -109,7 +109,7 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 
 **If nobody jinxes you:** answer today's question correctly and you get a flat **+15 pts** at the end of the day (included in Crowd Wisdom!). No bonus if you miss or rest.
 
-**No insurance fraud:** you can't buy insurance *after* you've been jinxed — insure before the jinx lands or not at all. You also can't buy insurance after resting for the day. Insurance can be queued overnight; it pays its streak cost when the next question starts.
+**No insurance fraud:** you can't buy insurance *after* a jinx has already landed on you publicly (once you've been jinxed and answered correctly) — insure before the jinx lands or not at all. You also can't buy insurance after resting for the day. Insurance can be queued overnight; it pays its streak cost when the next question starts.
 
 ---
 

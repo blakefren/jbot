@@ -731,7 +731,7 @@ class GameActionView(discord.ui.View):
         insure_description = (
             "**INSURE** — Pay 1 streak day. If you're jinxed, the theft is cut in "
             "half. If not, and you solve today's question, get +15 pts at end of day.\n\n"
-            "Can't be bought after you've been jinxed. Can be used for preloading "
+            "Can't be bought after a jinx has landed on you. Can be used for preloading "
             "if no question is active.\n\n"
             "⚠️ Confirm to buy insurance?"
         )

@@ -223,15 +223,11 @@ class PowerUpManager(BaseManager):
         if not can_use:
             return False, reason
         state = self._get_daily_state(player_id)
-        if state.attacked_by or (
-            question_id is None
-            and self.data_manager.get_pending_powerup_for_target(
-                player_id, "jinx_preload"
-            )
-        ):
-            return False, INSURANCE_FRAUD_MESSAGE
-        if question_id is not None and state.is_resting:
-            return False, RESTING_INSURE_MESSAGE
+        if question_id is not None:
+            if self.reducer.is_insurance_fraud(self.daily_state, player_id):
+                return False, INSURANCE_FRAUD_MESSAGE
+            if state.is_resting:
+                return False, RESTING_INSURE_MESSAGE
         player = self.player_manager.get_player(player_id)
         if not player:
             return False, "Invalid player."
@@ -715,9 +711,10 @@ class PowerUpManager(BaseManager):
 
         If jinxed, the jinx's share is reduced (applied when the jinx resolves).
         If never jinxed and the player solves today's question, they earn a flat
-        bonus at end of day. Insurance can't be bought once the player has been
-        jinxed ("insurance fraud"). An overnight pre-load (question_id is None)
-        is queued and its cost is paid at hydration.
+        bonus at end of day. Insurance can't be bought once a jinx has already
+        landed on the player publicly ("insurance fraud", i.e. they have been
+        jinxed and have answered correctly). An overnight pre-load
+        (question_id is None) is queued and its cost is paid at hydration.
         """
         player = self.player_manager.get_player(player_id)
         if not player:
@@ -742,11 +739,7 @@ class PowerUpManager(BaseManager):
         if question_id is None:
             # --- Overnight pre-load path ---
             if self.data_manager.get_pending_powerup(player_id):
-                raise PowerUpError("You already have a powerup queued for tomorrow.")
-            if self.data_manager.get_pending_powerup_for_target(
-                player_id, "jinx_preload"
-            ):
-                raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
+                raise PowerUpError(OVERLOAD_QUEUED_MESSAGE)
             require_streak()
 
             transition = self._reduce_powerup(
@@ -767,7 +760,7 @@ class PowerUpManager(BaseManager):
         state = self._get_daily_state(player_id)
         if state.attack_powerup_used_today:
             raise PowerUpError(COMBAT_USED_MESSAGE)
-        if state.attacked_by:
+        if self.reducer.is_insurance_fraud(self.daily_state, player_id):
             raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
         if state.is_resting:
             raise PowerUpError(RESTING_INSURE_MESSAGE)
