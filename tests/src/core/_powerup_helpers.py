@@ -58,6 +58,7 @@ def make_config(
         "JBOT_EMOJI_REST": "😴",
         "JBOT_EMOJI_INSURED": "🛡️",
         "JBOT_EMOJI_REST_WAKEUP": "⏰",
+        "JBOT_AUTO_SKIP_TIME": "12:00",
     }
 
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)

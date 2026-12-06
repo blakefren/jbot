@@ -27,6 +27,10 @@ class _QuestionSetupFailed(Exception):
     pass
 
 
+class _QuestionSetupAborted(Exception):
+    pass
+
+
 class GameRunner:
     """
     Base class to represent the game logic.
@@ -108,7 +112,9 @@ class GameRunner:
         logging.warning(f"Could not find a valid question after {retries} attempts.")
         return None
 
-    def _setup_new_question(self, force_new: bool = False) -> bool:
+    def _setup_new_question(
+        self, force_new: bool = False, only_if_unsolved: bool = False
+    ) -> bool:
         """
         Selects a question, generates a hint, logs it, and wires up game state.
         Shared by set_daily_question (fresh day) and reset_daily_question (skip).
@@ -119,10 +125,25 @@ class GameRunner:
         question, then re-queues any hydrated overnight preloads so they
         transfer to the replacement question.
 
-        Returns True on success, False if no valid question or logging fails.
+        When only_if_unsolved=True (auto-skip scenario), aborts without modifying
+        state if a correct guess exists for the current question either before
+        selection or by the time the transaction lock is acquired.
+
+        Returns True on success, False if aborted, no valid question, or logging fails.
         """
         # Capture before anything overwrites self.daily_question_id.
         old_question_id = self.daily_question_id if force_new else None
+
+        if (
+            only_if_unsolved
+            and old_question_id is not None
+            and self.data_manager.get_daily_correct_solver_ids(old_question_id)
+        ):
+            logging.info(
+                "Auto-skip skipped: question %s already has a correct solver.",
+                old_question_id,
+            )
+            return False
 
         new_daily_q = self._get_valid_question()
         if not (new_daily_q and new_daily_q.is_valid):
@@ -166,6 +187,15 @@ class GameRunner:
 
             try:
                 with self.data_manager.transaction():
+                    if (
+                        only_if_unsolved
+                        and old_question_id is not None
+                        and self.data_manager.get_daily_correct_solver_ids(
+                            old_question_id
+                        )
+                    ):
+                        raise _QuestionSetupAborted
+
                     if old_question_id is not None:
                         powerup_manager = self.managers.get("powerup")
                         if powerup_manager:
@@ -192,6 +222,14 @@ class GameRunner:
                     powerup_manager = self.managers.get("powerup")
                     if powerup_manager:
                         powerup_manager.hydrate_pending_powerups(new_daily_question_id)
+            except _QuestionSetupAborted:
+                for manager, state_snapshot in manager_snapshots:
+                    manager.restore_transaction_state(state_snapshot)
+                logging.info(
+                    "Auto-skip aborted: a correct guess was submitted for question %s before replacement completed.",
+                    old_question_id,
+                )
+                return False
             except _QuestionSetupFailed:
                 for manager, state_snapshot in manager_snapshots:
                     manager.restore_transaction_state(state_snapshot)
@@ -222,6 +260,48 @@ class GameRunner:
         if result:
             logging.info(f"Daily question reset to new ID: {self.daily_question_id}")
         return result
+
+    def auto_skip_if_unsolved(self) -> bool:
+        """
+        Automatically skips the current daily question if no player has
+        submitted a correct guess yet.
+
+        Returns True if the question was skipped and replaced, False otherwise.
+        """
+        if not self.daily_q or self.daily_question_id is None:
+            logging.warning("Auto-skip: No active daily question.")
+            return False
+        if self.data_manager.get_daily_correct_solver_ids(self.daily_question_id):
+            logging.info(
+                "Auto-skip skipped: question %s already has a correct solver.",
+                self.daily_question_id,
+            )
+            return False
+
+        logging.info(
+            "Auto-skip triggered: no correct guesses for question %s.",
+            self.daily_question_id,
+        )
+        result = self._setup_new_question(force_new=True, only_if_unsolved=True)
+        if result:
+            logging.info(
+                f"Auto-skip replaced daily question with new ID: {self.daily_question_id}"
+            )
+        return result
+
+    def get_skip_reveal_message(self, auto: bool = False) -> str:
+        """
+        Build the public answer-reveal message for the currently active question
+        before it is replaced by a skip.
+        """
+        if not self.daily_q:
+            return ""
+        header = (
+            "No one has answered today's question correctly yet, so it has been automatically skipped!"
+            if auto
+            else "The daily question has been skipped."
+        )
+        return f"{header}\n{self.format_answer(self.daily_q).rstrip()}"
 
     def regenerate_hint_if_missing(self) -> bool:
         """

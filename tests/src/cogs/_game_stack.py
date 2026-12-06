@@ -35,6 +35,7 @@ def make_game_config(
         "JBOT_QUESTION_RETRIES": "3",
         "JBOT_TIMEZONE": "US/Pacific",
         "JBOT_FIRST_PLACE_ROLE_NAME": "Winner",
+        "JBOT_PLAYER_ROLE_NAME": "players",
     }
     config.get.side_effect = lambda key, default=None: extras.get(
         key, base_get(key, default)
