@@ -49,6 +49,11 @@ SCORER = ScoreCalculator(config)
 PRIOR_SOLVES = 4
 PRIOR_DAYS = 5
 
+# Prior used when estimating a player's probability of being jinxed today:
+# blends per-player jinx history toward the previous day's global jinx rate.
+PRIOR_ATTACK_DAYS = 5
+PRIOR_ATTACK_RATE = 0.05
+
 
 def rest_rank_fractions(scores: dict[str, int]) -> dict[str, float]:
     """Map each player to 0.0 (1st) .. 1.0 (last); ties share the better rank."""
@@ -129,7 +134,7 @@ class ProceduralStrategy(Strategy):
         self.speed = speed  # Fast, Average, Slow
         self.correctness = correctness  # High, Usually, Sometimes
         self.aggression = aggression  # Aggressive, Frequent, Rarely
-        self.core_strategy = core_strategy  # Troll, Rester, Random, Passive
+        self.core_strategy = core_strategy  # Troll, Insurer, Rester, Random, Passive
         # Attack chosen in decide_action, resolved in decide_attack (one instance per player).
         self._attack_type = None
 
@@ -144,13 +149,14 @@ class ProceduralStrategy(Strategy):
 
         # 1. Powerup Logic
         # Base probability of using a powerup, scaled per-strategy by difficulty.
-        # Troll: slightly more active on Hard (bigger scores and streaks at risk).
+        # Troll & Insurer: more active on Hard (bigger scores and streaks at risk).
         # Random: unaffected by difficulty.
         if self.core_strategy != "Passive":
             chance_map = {"Aggressive": 0.95, "Frequent": 0.50, "Rarely": 0.10}
             base_chance = chance_map.get(self.aggression, 0.0)
             diff_scale = {
                 "Troll": {"Low": 0.70, "Medium": 1.00, "High": 1.30},
+                "Insurer": {"Low": 0.70, "Medium": 1.00, "High": 1.30},
             }.get(self.core_strategy, {"Low": 1.0, "Medium": 1.0, "High": 1.0})
             adjusted_chance = min(1.0, base_chance * diff_scale[difficulty])
             use_powerup = random.random() < adjusted_chance
@@ -158,14 +164,14 @@ class ProceduralStrategy(Strategy):
             use_powerup = False
 
         if use_powerup:
-            # TODO: Simulation only emits live-day powerup types ("jinx",
-            # "rest"). It does not model overnight preloading ("jinx_preload",
-            # "insure_preload") or insure yet.
+            # Simulation emits live-day powerup types ("jinx", "insure", "rest").
             p_type = None
             if self.core_strategy == "Troll":
                 p_type = "jinx"
+            elif self.core_strategy == "Insurer":
+                p_type = "insure"
             elif self.core_strategy == "Random":
-                p_type = "rest" if random.random() < 0.5 else "jinx"
+                p_type = random.choice(["rest", "jinx", "insure"])
 
             if p_type == "rest":
                 # Resting players skip guessing for the day
@@ -176,6 +182,19 @@ class ProceduralStrategy(Strategy):
                         powerup_type="rest",
                     )
                 ]
+            if (
+                p_type == "insure"
+                and game_state.players[player_id].answer_streak
+                >= REDUCER.insure_streak_cost
+            ):
+                # Insure before morning jinxes (-5m) so coverage lands ahead of attacks.
+                events.append(
+                    PowerUpEvent(
+                        timestamp=game_state.base_time - datetime.timedelta(minutes=10),
+                        user_id=player_id,
+                        powerup_type="insure",
+                    )
+                )
             # Live requires enough streak days to pay for a jinx.
             can_jinx = (
                 game_state.players[player_id].answer_streak >= REDUCER.jinx_streak_cost
@@ -249,17 +268,23 @@ class ProceduralStrategy(Strategy):
 
 class AdaptiveStrategy(ProceduralStrategy):
     """
-    Look-forward jinx strategy. Fires with probability from self.aggression
-    (Aggressive=95%, Frequent=50%, Rarely=10%) and then jinxes only when the best
-    target has a positive expected net value:
+    Look-forward combat strategy (jinx vs. insure vs. hold). Fires with
+    probability from self.aggression (Aggressive=95%, Frequent=50%, Rarely=10%)
+    and picks whichever combat power-up has the higher positive expected net
+    value:
 
+    - Jinx:
         gain = P(target solves) * share_ratio * (clue value + target's streak bonus)
         cost = future streak bonus points sacrificed by paying the jinx streak cost,
                net of the whiff refund
+    - Insure:
+        gain = P(I solve) * [P(attacked) * mitigation_saved + (1 - P(attacked)) * unattacked_bonus]
+        cost = future streak bonus points sacrificed by paying the insure streak cost
 
     The streak cost is a permanent offset: every future correct answer earns
     `cost_days * per_day` fewer streak points until the cap makes it irrelevant, so
-    the cost is summed over the days left. Solve rates come from the sim's history.
+    the cost is summed over the days left. Solve rates and attack rates come from
+    the sim's history (with attack rates blended toward the recent global jinx rate).
     Other bonuses (try, fastest) are ignored on both sides.
 
     Rest — whatever the branch above, a wrong guess is followed by a rest, so a
@@ -275,19 +300,30 @@ class AdaptiveStrategy(ProceduralStrategy):
             return []
 
         timestamp = self._create_powerup_time(game_state.base_time)
-        target = self._best_jinx_target(player_id, game_state, timestamp)
-        if target is None:
-            return []
+        jinx_target, jinx_net = self._best_jinx_target(player_id, game_state, timestamp)
+        insure_net = self._insure_net_value(player_id, game_state)
 
-        game_state.claim_target(target, "jinx")
-        return [
-            PowerUpEvent(
-                timestamp=timestamp,
-                user_id=player_id,
-                powerup_type="jinx",
-                target_user_id=target,
-            )
-        ]
+        if insure_net > jinx_net and insure_net > 0.0:
+            return [
+                PowerUpEvent(
+                    timestamp=game_state.base_time - datetime.timedelta(minutes=10),
+                    user_id=player_id,
+                    powerup_type="insure",
+                )
+            ]
+
+        if jinx_target is not None and jinx_net > 0.0:
+            game_state.claim_target(jinx_target, "jinx")
+            return [
+                PowerUpEvent(
+                    timestamp=timestamp,
+                    user_id=player_id,
+                    powerup_type="jinx",
+                    target_user_id=jinx_target,
+                )
+            ]
+
+        return []
 
     @staticmethod
     def _future_streak_points(streak: int, solve_rate: float, days_left: int) -> float:
@@ -297,12 +333,40 @@ class AdaptiveStrategy(ProceduralStrategy):
             for day in range(days_left)
         )
 
+    def _insure_net_value(self, player_id: str, game_state: "GameState") -> float:
+        """Return expected net value of insuring today, or 0.0 if ineligible."""
+        me = game_state.players[player_id]
+        cost_days = REDUCER.insure_streak_cost
+        if me.answer_streak < cost_days:
+            return 0.0
+
+        my_rate = game_state.solve_rate(player_id)
+        p_attacked = game_state.attack_rate(player_id)
+        days_left = game_state.days_left
+
+        # After paying cost_days and solving today, streak length is answer_streak - cost_days + 1.
+        expected_score = game_state.clue_value + SCORER.get_streak_bonus(
+            me.answer_streak - cost_days + 1
+        )
+        mitigation_saved = (
+            REDUCER.jinx_share_ratio * REDUCER.insure_jinx_mitigation * expected_score
+        )
+        gain = my_rate * (
+            p_attacked * mitigation_saved
+            + (1.0 - p_attacked) * REDUCER.insure_unattacked_bonus
+        )
+        keep = self._future_streak_points(me.answer_streak, my_rate, days_left)
+        paid = self._future_streak_points(
+            me.answer_streak - cost_days, my_rate, days_left
+        )
+        return gain - (keep - paid)
+
     def _best_jinx_target(self, player_id: str, game_state: "GameState", at):
-        """Return the target id with the highest positive net value, else None."""
+        """Return (target_id, net_value) for the best positive-EV target, else (None, 0.0)."""
         me = game_state.players[player_id]
         cost_days = REDUCER.jinx_streak_cost
         if me.answer_streak < cost_days:
-            return None
+            return None, 0.0
 
         my_rate = game_state.solve_rate(player_id)
         days_left = game_state.days_left
@@ -331,7 +395,7 @@ class AdaptiveStrategy(ProceduralStrategy):
             net = gain - streak_cost
             if net > best_net:
                 best_target, best_net = target.id, net
-        return best_target
+        return best_target, best_net
 
 
 # --- Game State Wrapper ---
@@ -345,6 +409,8 @@ class GameState:
         days_left: int = 1,
         solve_counts: dict[str, int] = None,
         days_observed: int = 0,
+        jinxed_counts: dict[str, int] = None,
+        recent_jinx_rate: float = PRIOR_ATTACK_RATE,
     ):
         self.players = players
         self.base_time = base_time
@@ -355,6 +421,8 @@ class GameState:
         self.days_left = days_left  # Including today
         self.solve_counts = solve_counts if solve_counts is not None else {}
         self.days_observed = days_observed
+        self.jinxed_counts = jinxed_counts if jinxed_counts is not None else {}
+        self.recent_jinx_rate = recent_jinx_rate
         # A player can be the target of one jinx per day.
         self.claimed_targets: dict[str, set] = {"jinx": set()}
         # When each resting player rested today; resters can't be targeted afterwards.
@@ -365,6 +433,13 @@ class GameState:
         return (self.solve_counts.get(player_id, 0) + PRIOR_SOLVES) / (
             self.days_observed + PRIOR_DAYS
         )
+
+    def attack_rate(self, player_id: str) -> float:
+        """Share of past days the player was jinxed, smoothed toward the recent global rate."""
+        return (
+            self.jinxed_counts.get(player_id, 0)
+            + PRIOR_ATTACK_DAYS * self.recent_jinx_rate
+        ) / (self.days_observed + PRIOR_ATTACK_DAYS)
 
     def eligible_targets(
         self, attacker_id: str, kind: str, at: datetime.datetime
@@ -453,7 +528,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     speeds = ["Fast", "Average", "Slow"]
     corrects = ["High", "Usually", "Sometimes"]
     aggressions = ["Aggressive", "Frequent", "Rarely"]
-    cores = ["Troll", "Rester", "Random", "Passive"]
+    cores = ["Troll", "Insurer", "Rester", "Random", "Passive"]
 
     for i in range(1500):  # Increased from 500 to 1500 players
         pid = f"player_{i+1}"
@@ -484,6 +559,8 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     # single miss today (the live game's 1-day grace period).
     prev_streak_keepers: set = set()
     solve_counts: dict = defaultdict(int)
+    jinxed_counts: dict = defaultdict(int)
+    recent_jinx_rate = PRIOR_ATTACK_RATE
     for day in range(days):
         # New Day Setup
         base_time = datetime.datetime.combine(
@@ -508,6 +585,8 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             days_left=days - day,
             solve_counts=solve_counts,
             days_observed=day,
+            jinxed_counts=jinxed_counts,
+            recent_jinx_rate=recent_jinx_rate,
         )
 
         # Phase 1: guesses and rests, in random order.
@@ -543,9 +622,14 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         )
 
         daily_results = simulator.run(apply_end_of_day=True)
+        day_jinxed = 0
         for pid, state in simulator.daily_state.items():
             if state.is_correct:
                 solve_counts[pid] += 1
+            if state.attacked_by:
+                jinxed_counts[pid] += 1
+                day_jinxed += 1
+        recent_jinx_rate = day_jinxed / max(1, len(players))
         prev_streak_keepers = {
             pid
             for pid, state in simulator.daily_state.items()
@@ -562,6 +646,9 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             event.user_id
             for event in day_events
             if isinstance(event, PowerUpEvent) and event.powerup_type == "jinx"
+        }
+        insure_pids = {
+            pid for pid, state in simulator.daily_state.items() if state.is_insured
         }
 
         # Update Persistent State (DailyGameSimulator already applied any
@@ -595,7 +682,11 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
                         "powerup_type": (
                             "rest"
                             if pid in resting_pids
-                            else ("jinx" if pid in jinx_pids else None)
+                            else (
+                                "jinx"
+                                if pid in jinx_pids
+                                else ("insure" if pid in insure_pids else None)
+                            )
                         ),
                     }
                 )

@@ -1,6 +1,6 @@
 # Power-Up & Streak Economy Overhaul Plan
 
-**Status**: Core gameplay, settlement ordering, preload hardening, `steal` removal, and docs complete; `insure` simulation queued for follow-up
+**Status**: Complete — core gameplay, settlement ordering, preload hardening, `steal` removal, simulation + notebook, and docs all updated
 **Last Reviewed**: December 5, 2026
 
 ---
@@ -60,17 +60,11 @@ Overhaul `jbot`'s streak and power-up economy so streaks act as both the primary
 - [x] Removed `steal` and `steal_preload` across `DailyPlayerState`, `ScoreCalculator.pop_stealable_bonuses()`, `DailyGameReducer`, `PowerUpManager`, `DataManager`, `GameRunner._build_daily_badges()`, `StealSelectView` (`quick_actions.py`), `scripts/simulate_powerups.py`, tests, docs, and skills.
 - [x] Cleaned up legacy jinx-silence leftovers: renamed `JinxedError` to `CannotAnswerError`, removed unused `hint_sent` parameter on `PowerUpManager.can_answer()`, replaced `JBOT_EMOJI_SILENCED` on resting-block messages with `JBOT_EMOJI_REST`, and removed unused emoji keys from `.env.template`.
 
----
+### Simulation & Visualization (`scripts/`)
 
-## Remaining Follow-Up Work
-
-### Follow-Up — Add `insure` Strategy to Simulation & Notebook (`scripts/`)
-
-- **Where**: `scripts/simulate_powerups.py`, `scripts/simulate_powerups_viz.ipynb`
-- **Checklist**:
-  - [ ] Add `Insurer` / `"insure"` strategies to `ProceduralStrategy` and `Random`.
-  - [ ] Extend `AdaptiveStrategy` to compare expected net value of `jinx` vs. `insure` (accounting for incoming jinx probability, `50%` mitigation, and `+15` unattacked payout × expected Crowd Wisdom) vs. holding streak.
-  - [ ] Update `daily_records` and `scripts/simulate_powerups_viz.ipynb` palettes/charts from `steal` to `insure`, and run a 28-day balance check.
+- [x] Added rate-based `Insurer` core strategy (symmetric to `Troll`) and `"insure"` in `Random` to `scripts/simulate_powerups.py`.
+- [x] Extended `AdaptiveStrategy` to track per-player jinx history blended toward the recent global jinx rate (`GameState.attack_rate()`) and compare expected net value of `jinx` vs. `insure` vs. holding streak.
+- [x] Updated `daily_records` and `scripts/simulate_powerups_viz.ipynb` (Cell 0 docs, Cell 16 power-up usage palette/hue order, Cell 18 Adaptive vs. Procedural filter) from `steal` / `Thief` to `insure` / `Insurer`.
 
 ---
 
