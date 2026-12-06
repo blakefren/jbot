@@ -940,10 +940,37 @@ class TestGameRunner(GameRunnerTestBase):
             "multiplier": 0.316,
             "correct_solvers": 2,
             "active_participants": 5,
+            "total_bonus_points": 64,
         }
 
         content = self.game_runner.get_evening_message_content()
         self.assertIn("Crowd Wisdom Bonus: +32% (solvers 2/5)", content)
+
+    def test_get_evening_message_content_omits_crowd_wisdom_when_zero_percent(self):
+        self._activate_question()
+        self.game_runner._crowd_wisdom_summary = {
+            "multiplier": 0.003,
+            "correct_solvers": 6,
+            "active_participants": 7,
+            "total_bonus_points": 1,
+        }
+
+        content = self.game_runner.get_evening_message_content()
+        self.assertNotIn("Crowd Wisdom Bonus:", content)
+
+    def test_get_evening_message_content_omits_crowd_wisdom_when_zero_bonus_points(
+        self,
+    ):
+        self._activate_question()
+        self.game_runner._crowd_wisdom_summary = {
+            "multiplier": 0.10,
+            "correct_solvers": 3,
+            "active_participants": 5,
+            "total_bonus_points": 0,
+        }
+
+        content = self.game_runner.get_evening_message_content()
+        self.assertNotIn("Crowd Wisdom Bonus:", content)
 
     def test_get_player_history_no_history(self):
         """Test get_player_history when player has no history."""

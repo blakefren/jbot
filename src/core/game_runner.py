@@ -1164,8 +1164,13 @@ class GameRunner:
             self._crowd_wisdom_summary or self._calculate_crowd_wisdom_summary()
         )
         crowd_wisdom_multiplier = crowd_wisdom.get("multiplier", 0.0)
-        if crowd_wisdom_multiplier > 0:
-            percent = round(crowd_wisdom_multiplier * 100)
+        percent = round(crowd_wisdom_multiplier * 100)
+        total_bonus_points = crowd_wisdom.get("total_bonus_points")
+        if (
+            crowd_wisdom_multiplier > 0
+            and percent > 0
+            and (total_bonus_points is None or total_bonus_points > 0)
+        ):
             player_answers += (
                 f"Crowd Wisdom Bonus: +{percent}% "
                 f"(solvers {crowd_wisdom['correct_solvers']}/{crowd_wisdom['active_participants']})\n\n"
