@@ -10,6 +10,7 @@ A trivia question is posted every morning. Guess as early as you can — answeri
 
 ```text
 8:00 AM PT   Question posted
+12:00 PM PT  Auto-skip if nobody has answered correctly yet (answer revealed & new question posted)
 7:00 PM PT   Hint posted — before-hint window closes
 8:00 PM PT   Answer revealed, scores & leaderboard posted
 ```

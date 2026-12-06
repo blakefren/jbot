@@ -14,6 +14,7 @@ sys.path.insert(0, project_root)
 from data.readers.question import Question
 from src.core.discord import (
     DiscordBot,
+    AUTO_SKIP_TIME,
     MORNING_TIME,
     REMINDER_TIME,
     EVENING_TIME,
@@ -42,6 +43,10 @@ class DiscordBotTestCase(unittest.IsolatedAsyncioTestCase):
         bot.guilds = [MagicMock()]
         bot.get_cog = MagicMock()
         bot._log_task_error = DiscordBot._log_task_error.__get__(bot, DiscordBot)
+        bot.get_player_role_mention = DiscordBot.get_player_role_mention.__get__(
+            bot, DiscordBot
+        )
+        bot._broadcast_announcement = AsyncMock()
         bot._send_daily_message_to_all_subscribers = AsyncMock()
         bot.apply_discord_roles = AsyncMock()
         self.bot = bot
@@ -98,6 +103,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         # Get coroutines from the tasks
         self.prep_task_coro = DiscordBot.prepare_daily_question_task.coro
         self.morning_task_coro = DiscordBot.morning_message_task.coro
+        self.auto_skip_task_coro = DiscordBot.auto_skip_task.coro
         self.reminder_task_coro = DiscordBot.reminder_message_task.coro
         self.evening_task_coro = DiscordBot.evening_message_task.coro
 
@@ -245,6 +251,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         task_names = (
             "prepare_daily_question_task",
             "morning_message_task",
+            "auto_skip_task",
             "reminder_message_task",
             "evening_message_task",
         )
@@ -284,6 +291,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         for task_name in (
             "prepare_daily_question_task",
             "morning_message_task",
+            "auto_skip_task",
             "reminder_message_task",
             "evening_message_task",
         ):
@@ -301,6 +309,86 @@ class TestDiscordBotTasks(DiscordBotTestCase):
         self.bot.fetch_user.assert_awaited_once_with(456)
         channel.send.assert_awaited_once_with("Bot is back online, <@456>.")
         remove.assert_called_once()
+
+    # --- Auto-Skip Task Tests ---
+
+    async def test_auto_skip_task_skips_reveals_and_posts_new_question(self):
+        """When nobody has solved by noon, auto-skip reveals the old answer and posts a new question."""
+        self._start_day()
+        old_id = self.game.daily_question_id
+        self.stack.question_selector.get_random_question.return_value = Question(
+            "Noon replacement?", "NewAns", "Science", 200
+        )
+
+        call_order = []
+
+        async def record_broadcast(msg, **kwargs):
+            call_order.append(("reveal", msg, kwargs))
+
+        async def record_send_daily(getter, status, **kwargs):
+            call_order.append(("new_q", getter(), status, kwargs))
+
+        self.bot._broadcast_announcement.side_effect = record_broadcast
+        self.bot._send_daily_message_to_all_subscribers.side_effect = record_send_daily
+
+        await self.auto_skip_task_coro(self.bot, silent=False)
+
+        self.assertNotEqual(self.game.daily_question_id, old_id)
+        self.assertEqual(self.game.daily_q.question, "Noon replacement?")
+        self.assertEqual([entry[0] for entry in call_order], ["reveal", "new_q"])
+        self.assertIn("automatically skipped", call_order[0][1])
+        self.assertIn("4", call_order[0][1])
+        self.assertEqual(call_order[0][2]["success_status"], "auto_skip_reveal")
+        self.assertIn("Noon replacement?", call_order[1][1])
+        self.assertEqual(call_order[1][2], "auto_skip_question")
+        self.assertTrue(call_order[1][3]["include_answer_button"])
+        self.assertEqual(self._task_errors(), [])
+
+    async def test_auto_skip_task_does_nothing_when_solved(self):
+        """When someone has already solved, auto-skip does not replace or post anything."""
+        self._start_day()
+        old_id = self.game.daily_question_id
+        self.game.handle_guess(101, "Alice", "4")
+
+        await self.auto_skip_task_coro(self.bot, silent=False)
+
+        self.assertEqual(self.game.daily_question_id, old_id)
+        self.bot._broadcast_announcement.assert_not_awaited()
+        self.bot._send_daily_message_to_all_subscribers.assert_not_awaited()
+
+    async def test_auto_skip_task_does_nothing_without_question(self):
+        """When no daily question is active, auto-skip exits quietly."""
+        await self.auto_skip_task_coro(self.bot, silent=False)
+        self.bot._broadcast_announcement.assert_not_awaited()
+        self.bot._send_daily_message_to_all_subscribers.assert_not_awaited()
+        self.assertEqual(self._task_errors(), [])
+
+    async def test_auto_skip_task_silent_replaces_without_sending(self):
+        """Silent mode replaces the question without broadcasting Discord messages."""
+        self._start_day()
+        self.stack.question_selector.get_random_question.return_value = Question(
+            "Silent replacement?", "Ans", "Cat", 100
+        )
+
+        await self.auto_skip_task_coro(self.bot, silent=True)
+
+        self.assertEqual(self.game.daily_q.question, "Silent replacement?")
+        self.bot._broadcast_announcement.assert_not_awaited()
+        self.bot._send_daily_message_to_all_subscribers.assert_not_awaited()
+
+    async def test_auto_skip_task_logs_error_on_exception(self):
+        """Exceptions during auto-skip are logged via _log_task_error."""
+        self._start_day()
+        with patch.object(
+            self.game, "auto_skip_if_unsolved", side_effect=RuntimeError("DB down")
+        ):
+            await self.auto_skip_task_coro(self.bot, silent=False)
+
+        self.assertEqual(len(self._task_errors()), 1)
+        self.assertIn("DB down", self._task_errors()[0])
+        self.bot._broadcast_announcement.assert_not_awaited()
+
+    # --- Reminder Task Tests ---
 
     async def test_reminder_message_task_success(self):
         """Verify the reminder task runs successfully."""

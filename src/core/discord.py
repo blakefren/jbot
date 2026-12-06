@@ -39,12 +39,20 @@ try:
     TIMEZONE = ZoneInfo(TIMEZONE_STR)
 
     MORNING_TIME_STR = config_reader.get("JBOT_MORNING_TIME")
+    AUTO_SKIP_TIME_STR = config_reader.get("JBOT_AUTO_SKIP_TIME", "12:00")
     REMINDER_TIME_STR = config_reader.get("JBOT_REMINDER_TIME")
     EVENING_TIME_STR = config_reader.get("JBOT_EVENING_TIME")
 
     MORNING_TIME = parse_time(
         MORNING_TIME_STR, datetime.time(hour=8, minute=0)
     ).replace(tzinfo=TIMEZONE)
+    AUTO_SKIP_TIME = (
+        parse_time(AUTO_SKIP_TIME_STR, datetime.time(hour=12, minute=0)).replace(
+            tzinfo=TIMEZONE
+        )
+        if AUTO_SKIP_TIME_STR and AUTO_SKIP_TIME_STR.strip()
+        else None
+    )
     REMINDER_TIME = parse_time(
         REMINDER_TIME_STR, datetime.time(hour=19, minute=0)
     ).replace(tzinfo=TIMEZONE)
@@ -64,6 +72,7 @@ except Exception as e:
     )
     TIMEZONE = ZoneInfo("US/Pacific")
     MORNING_TIME = datetime.time(hour=8, minute=0, tzinfo=TIMEZONE)
+    AUTO_SKIP_TIME = datetime.time(hour=12, minute=0, tzinfo=TIMEZONE)
     REMINDER_TIME = datetime.time(hour=19, minute=30, tzinfo=TIMEZONE)
     EVENING_TIME = datetime.time(hour=20, minute=0, tzinfo=TIMEZONE)
     PREP_TIME = datetime.time(hour=7, minute=50, tzinfo=TIMEZONE)
@@ -163,6 +172,11 @@ class DiscordBot(commands.Bot):
             self.morning_message_task.start()
             logging.info(
                 f"Morning message task started. Next iteration: {self.morning_message_task.next_iteration}"
+            )
+        if AUTO_SKIP_TIME is not None and not self.auto_skip_task.is_running():
+            self.auto_skip_task.start()
+            logging.info(
+                f"Auto-skip task started. Next iteration: {self.auto_skip_task.next_iteration}"
             )
         if not self.reminder_message_task.is_running():
             self.reminder_message_task.start()
@@ -293,6 +307,41 @@ class DiscordBot(commands.Bot):
                 )
             except Exception as e:
                 self._log_task_error(e, "morning_message_task - send_message")
+
+    @tasks.loop(
+        time=AUTO_SKIP_TIME or datetime.time(hour=12, minute=0, tzinfo=TIMEZONE)
+    )
+    async def auto_skip_task(self, silent: bool = False):
+        """Automatically skips the daily question if no one has answered correctly yet."""
+        logging.info(f"Auto-skip task running at {datetime.datetime.now(TIMEZONE)}...")
+        if not self.game.daily_q or self.game.daily_question_id is None:
+            logging.warning("Auto-skip task: No daily question set, skipping.")
+            return
+
+        reveal_msg = self.game.get_skip_reveal_message(auto=True)
+        try:
+            skipped = await asyncio.to_thread(self.game.auto_skip_if_unsolved)
+        except Exception as e:
+            self._log_task_error(e, "auto_skip_task - auto_skip_if_unsolved")
+            return
+
+        if not skipped:
+            return
+
+        if not silent:
+            try:
+                await self._broadcast_announcement(
+                    reveal_msg, success_status="auto_skip_reveal"
+                )
+                await self._send_daily_message_to_all_subscribers(
+                    lambda: f"The new question is:\n{self.game.get_morning_message_content()}",
+                    "auto_skip_question",
+                    include_answer_button=True,
+                )
+            except Exception as e:
+                self._log_task_error(e, "auto_skip_task - send_message")
+        else:
+            logging.info("Auto-skip task running in silent mode, skipping send.")
 
     @tasks.loop(time=REMINDER_TIME)
     async def reminder_message_task(self, silent: bool = False):
@@ -477,6 +526,16 @@ class DiscordBot(commands.Bot):
                     role, reason="JBot: Player no longer in first place"
                 )
 
+    def get_player_role_mention(self, guild: discord.Guild | None) -> str:
+        """Return '<@&role_id>\\n' for JBOT_PLAYER_ROLE_NAME in guild, or '' if unavailable."""
+        if not guild:
+            return ""
+        player_role_name = self.config.get("JBOT_PLAYER_ROLE_NAME")
+        if not player_role_name:
+            return ""
+        role = discord.utils.get(guild.roles, name=player_role_name)
+        return f"{role.mention}\n" if role else ""
+
     async def _send_daily_message_to_all_subscribers(
         self,
         content_getter,
@@ -492,8 +551,6 @@ class DiscordBot(commands.Bot):
             logging.warning("No question available for today.")
             return
 
-        player_role_name = self.config.get("JBOT_PLAYER_ROLE_NAME")
-
         for sub in self.game.get_subscribed_users():
             guild = None
             player_tag = ""
@@ -501,10 +558,7 @@ class DiscordBot(commands.Bot):
                 channel = self.get_channel(sub.sub_id)
                 if channel:
                     guild = channel.guild
-                    if player_role_name:
-                        role = discord.utils.get(guild.roles, name=player_role_name)
-                        if role:
-                            player_tag = f"{role.mention}\n"
+                    player_tag = self.get_player_role_mention(guild)
 
             # Generate content
             if requires_guild:
@@ -554,14 +608,16 @@ class DiscordBot(commands.Bot):
             status="failed",
         )
 
-    async def _broadcast_announcement(self, message: str):
+    async def _broadcast_announcement(
+        self, message: str, success_status: str = "season_announcement"
+    ):
         """Send a plain message to all subscribers (no daily_q required)."""
         for sub in self.game.get_subscribed_users():
             await self.send_message(
                 message,
                 is_channel=sub.is_channel,
                 target_id=sub.sub_id,
-                success_status="season_announcement",
+                success_status=success_status,
             )
 
     async def _notify_admins(self, message: str):
