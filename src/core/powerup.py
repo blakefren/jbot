@@ -190,6 +190,28 @@ class PowerUpManager(BaseManager):
             return False, OVERLOAD_QUEUED_MESSAGE
         return True, ""
 
+    def can_jinx(
+        self, player_id: str, question_id: int | None = None
+    ) -> tuple[bool, str]:
+        """
+        Check if a player can use jinx right now (daytime or overnight preload).
+        Returns (bool, reason).
+        """
+        can_use, reason = self.can_use_attack_powerup(player_id, question_id)
+        if not can_use:
+            return False, reason
+        player = self.player_manager.get_player(player_id)
+        if not player:
+            return False, "Invalid player."
+        cost = self.reducer.jinx_streak_cost
+        if player.answer_streak < cost:
+            return (
+                False,
+                f"Jinx costs {cost} streak days, but your streak is "
+                f"{player.answer_streak}.",
+            )
+        return True, ""
+
     def can_insure(
         self, player_id: str, question_id: int | None = None
     ) -> tuple[bool, str]:
@@ -210,6 +232,16 @@ class PowerUpManager(BaseManager):
             return False, INSURANCE_FRAUD_MESSAGE
         if question_id is not None and state.is_resting:
             return False, RESTING_INSURE_MESSAGE
+        player = self.player_manager.get_player(player_id)
+        if not player:
+            return False, "Invalid player."
+        cost = self.reducer.insure_streak_cost
+        if player.answer_streak < cost:
+            return (
+                False,
+                f"Insure costs {cost} streak day(s), but your streak is "
+                f"{player.answer_streak}.",
+            )
         return True, ""
 
     def can_rest(self, player_id: str) -> tuple[bool, str]:
@@ -220,8 +252,10 @@ class PowerUpManager(BaseManager):
         state = self._get_daily_state(player_id)
         if state.is_resting:
             return False, "You are already resting today."
-        if state.is_correct:
+        if self._has_answered_today(player_id):
             return False, "You have already answered correctly today. You cannot rest."
+        if not self.player_manager.get_player(player_id):
+            return False, "Invalid player."
         return True, ""
 
     def on_guess(self, ctx: GuessContext) -> list[str]:

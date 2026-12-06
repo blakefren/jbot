@@ -3,6 +3,7 @@ import discord
 import logging
 from src.cfg.main import ConfigReader
 from src.core.guess_display import (
+    ALREADY_SOLVED_MESSAGE,
     format_answer_correction_applied,
     format_answer_correction_preview,
     is_answer_revealed,
@@ -640,12 +641,23 @@ class GameActionView(discord.ui.View):
             )
             return
 
+        # Early check: has the player already solved today's question?
+        guess_handler = getattr(self.bot.game, "guess_handler", None)
+        if guess_handler and guess_handler.has_answered_correctly_today(
+            interaction.user.id
+        ):
+            await interaction.response.send_message(
+                ALREADY_SOLVED_MESSAGE, ephemeral=True
+            )
+            return
+
         # Early check: can the player answer (not resting)?
         manager = self.bot.game.managers.get("powerup")
         if manager:
             can_answer, reason = manager.can_answer(str(interaction.user.id))
             if not can_answer:
-                emoji_rest = ConfigReader().get("JBOT_EMOJI_REST", "😴")
+                config = getattr(self.bot, "config", None) or ConfigReader()
+                emoji_rest = config.get("JBOT_EMOJI_REST", "😴")
                 await interaction.response.send_message(
                     f"{emoji_rest} {reason}", ephemeral=True
                 )
@@ -668,10 +680,10 @@ class GameActionView(discord.ui.View):
         """Button callback that shows the jinx target selection."""
         attacker_id = str(interaction.user.id)
 
-        # Early check: can the player use an attack power-up today?
+        # Early check: can the player use jinx right now?
         manager = self.bot.game.managers.get("powerup")
         if manager:
-            can_use, reason = manager.can_use_attack_powerup(
+            can_use, reason = manager.can_jinx(
                 attacker_id, self.bot.game.daily_question_id
             )
             if not can_use:
@@ -747,7 +759,8 @@ class GameActionView(discord.ui.View):
         if manager:
             can_rest, reason = manager.can_rest(str(interaction.user.id))
             if not can_rest:
-                emoji_rest = ConfigReader().get("JBOT_EMOJI_REST", "😴")
+                config = getattr(self.bot, "config", None) or ConfigReader()
+                emoji_rest = config.get("JBOT_EMOJI_REST", "😴")
                 await interaction.response.send_message(
                     f"{emoji_rest} {reason}", ephemeral=True
                 )

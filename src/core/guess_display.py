@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+ALREADY_SOLVED_MESSAGE = "You already solved today."
+
 
 @dataclass(frozen=True)
 class GuessOutcome:
@@ -27,7 +29,7 @@ def process_guess(
             player_id, player_name, guess
         )
     except AlreadyAnsweredCorrectlyError:
-        return GuessOutcome("You already solved today.")
+        return GuessOutcome(ALREADY_SOLVED_MESSAGE)
     except CannotAnswerError as exc:
         emoji_rest = ConfigReader().get("JBOT_EMOJI_REST", "😴")
         return GuessOutcome(f"{emoji_rest} {exc.message}")

@@ -16,6 +16,7 @@ from src.cogs.quick_actions import (
     RestConfirmationView,
     SkipConfirmationView,
 )
+from src.core.guess_display import ALREADY_SOLVED_MESSAGE
 from src.core.powerup import (
     COMBAT_USED_MESSAGE,
     INSURANCE_FRAUD_MESSAGE,
@@ -130,6 +131,17 @@ class TestGameActionView(QuickActionTestCase):
         self.assertEqual(modal.question_text, "What is 2 + 2?")
         interaction.response.send_message.assert_not_called()
 
+    async def test_answer_button_blocks_player_who_already_solved(self):
+        self.game.handle_guess(123, "Player", "4")
+        interaction = make_interaction(123)
+
+        await self._button("trivia:answer").callback(interaction)
+
+        interaction.response.send_message.assert_awaited_once_with(
+            ALREADY_SOLVED_MESSAGE, ephemeral=True
+        )
+        interaction.response.send_modal.assert_not_awaited()
+
     async def test_answer_button_blocks_player_when_manager_denies_answer(self):
         self.powerups.rest("123", self.game.daily_question_id, "Ans")
         interaction = make_interaction(123)
@@ -239,6 +251,7 @@ class TestGameActionView(QuickActionTestCase):
 
     async def test_jinx_button_shows_selection(self):
         """Test jinx button shows player selection view."""
+        self.player_manager.set_streak("123", 3)
         interaction = make_interaction(123)
 
         await self._button("trivia:jinx").callback(interaction)
@@ -248,9 +261,23 @@ class TestGameActionView(QuickActionTestCase):
         self.assertIsInstance(view, JinxSelectView)
         self.assertEqual([option.value for option in view.select.options], ["456"])
 
+    async def test_jinx_button_blocks_unregistered_and_low_streak(self):
+        interaction = make_interaction(999)
+        await self._button("trivia:jinx").callback(interaction)
+        interaction.response.send_message.assert_called_once_with(
+            "Invalid player.", ephemeral=True
+        )
+
+        self.player_manager.set_streak("123", 1)
+        interaction = make_interaction(123)
+        await self._button("trivia:jinx").callback(interaction)
+        interaction.response.send_message.assert_called_once_with(
+            "Jinx costs 2 streak days, but your streak is 1.", ephemeral=True
+        )
+
     async def test_jinx_button_without_targets_reports_none_available(self):
         self._use_stack(
-            build_game_stack(self, players=(("123", "Player"),)),
+            build_game_stack(self, players=(("123", "Player", 3),)),
         )
         interaction = make_interaction(123)
 
@@ -274,7 +301,21 @@ class TestGameActionView(QuickActionTestCase):
                     COMBAT_USED_MESSAGE, ephemeral=True
                 )
 
+    async def test_attack_buttons_block_after_insure_used(self):
+        self.player_manager.set_streak("123", 3)
+        self.powerups.insure("123", self.game.daily_question_id)
+        for custom_id in ("trivia:jinx", "trivia:insure"):
+            with self.subTest(custom_id=custom_id):
+                interaction = make_interaction(123)
+
+                await self._button(custom_id).callback(interaction)
+
+                interaction.response.send_message.assert_called_once_with(
+                    COMBAT_USED_MESSAGE, ephemeral=True
+                )
+
     async def test_insure_button_shows_confirmation(self):
+        self.player_manager.set_streak("123", 1)
         interaction = make_interaction(123)
 
         await self._button("trivia:insure").callback(interaction)
@@ -283,6 +324,29 @@ class TestGameActionView(QuickActionTestCase):
         self.assertIsInstance(
             interaction.response.send_message.call_args.kwargs["view"],
             InsureConfirmationView,
+        )
+
+    async def test_insure_button_blocks_unregistered_low_streak_and_fraud(self):
+        interaction = make_interaction(999)
+        await self._button("trivia:insure").callback(interaction)
+        interaction.response.send_message.assert_called_once_with(
+            "Invalid player.", ephemeral=True
+        )
+
+        interaction = make_interaction(123)
+        await self._button("trivia:insure").callback(interaction)
+        interaction.response.send_message.assert_called_once_with(
+            "Insure costs 1 streak day(s), but your streak is 0.", ephemeral=True
+        )
+
+        self.player_manager.set_streak("456", 3)
+        self.player_manager.set_streak("123", 3)
+        self.powerups.jinx("456", "123", self.game.daily_question_id)
+        self.game.handle_guess(123, "Player", "4")
+        interaction = make_interaction(123)
+        await self._button("trivia:insure").callback(interaction)
+        interaction.response.send_message.assert_called_once_with(
+            INSURANCE_FRAUD_MESSAGE, ephemeral=True
         )
 
     async def test_insure_button_blocks_resting_player(self):
@@ -305,6 +369,35 @@ class TestGameActionView(QuickActionTestCase):
         self.assertIsInstance(
             interaction.response.send_message.call_args.kwargs["view"],
             RestConfirmationView,
+        )
+
+    async def test_rest_button_blocks_already_resting_and_unregistered(self):
+        interaction = make_interaction(999)
+        await self._button("trivia:rest").callback(interaction)
+        interaction.response.send_message.assert_called_once()
+        self.assertIn(
+            "Invalid player.", interaction.response.send_message.call_args.args[0]
+        )
+
+        self.powerups.rest("123", self.game.daily_question_id, "Ans")
+        interaction = make_interaction(123)
+        await self._button("trivia:rest").callback(interaction)
+        interaction.response.send_message.assert_called_once()
+        self.assertIn(
+            "already resting", interaction.response.send_message.call_args.args[0]
+        )
+
+    async def test_resting_player_can_still_open_jinx_picker(self):
+        self.player_manager.set_streak("123", 3)
+        self.powerups.rest("123", self.game.daily_question_id, "Ans")
+        interaction = make_interaction(123)
+
+        await self._button("trivia:jinx").callback(interaction)
+
+        interaction.response.send_message.assert_called_once()
+        self.assertIsInstance(
+            interaction.response.send_message.call_args.kwargs["view"],
+            JinxSelectView,
         )
 
     async def test_rest_button_blocks_player_who_already_answered(self):

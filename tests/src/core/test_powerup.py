@@ -749,6 +749,36 @@ class TestCanUseAttackPowerup(_PowerUpManagerTests):
         can_use, _ = self.manager.can_use_attack_powerup("1")
         self.assertTrue(can_use)
 
+    def test_can_jinx_checks_player_streak_and_combat_limit(self):
+        can_jinx, reason = self.manager.can_jinx("1", self.qid)
+        self.assertTrue(can_jinx)
+        self.assertEqual(reason, "")
+
+        can_jinx, reason = self.manager.can_jinx("unknown", self.qid)
+        self.assertFalse(can_jinx)
+        self.assertEqual(reason, "Invalid player.")
+
+        self.player_manager.set_streak("1", 1)
+        can_jinx, reason = self.manager.can_jinx("1", self.qid)
+        self.assertFalse(can_jinx)
+        self.assertIn("Jinx costs 2 streak days", reason)
+
+        self.player_manager.set_streak("1", 3)
+        self.manager.insure("1", self.qid)
+        can_jinx, reason = self.manager.can_jinx("1", self.qid)
+        self.assertFalse(can_jinx)
+        self.assertIn("already used a combat power-up", reason)
+
+    def test_can_insure_checks_player_and_streak(self):
+        can_insure, reason = self.manager.can_insure("unknown", self.qid)
+        self.assertFalse(can_insure)
+        self.assertEqual(reason, "Invalid player.")
+
+        self.player_manager.set_streak("1", 0)
+        can_insure, reason = self.manager.can_insure("1", self.qid)
+        self.assertFalse(can_insure)
+        self.assertIn("Insure costs 1 streak day(s)", reason)
+
     def test_different_player_can_use(self):
         """When one player uses an attack, another player can still use one."""
         self.manager.jinx("1", "2", self.qid)
@@ -802,6 +832,11 @@ class TestCanRest(_PowerUpManagerTests):
         self.manager.jinx("1", "2", self.qid)
         can_rest, _ = self.manager.can_rest("1")
         self.assertTrue(can_rest)
+
+    def test_cannot_rest_when_player_missing(self):
+        can_rest, reason = self.manager.can_rest("unknown")
+        self.assertFalse(can_rest)
+        self.assertEqual(reason, "Invalid player.")
 
     def test_different_player_can_rest(self):
         """When one player rests, another player can still rest."""
