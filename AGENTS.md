@@ -84,6 +84,11 @@ python scripts/check.py --fix      # apply black and markdown fixes first
 On Windows PowerShell, `unittest` writes to stderr and may show a
 `NativeCommandError`; judge by the final `OK` / `FAILED` line.
 
+On Windows, run `scripts/check.py`, `unittest`, `coverage`, `black`, and
+`pymarkdown` outside the terminal sandbox (`BypassSandbox: true`): multi-worker
+`black` and `IsolatedAsyncioTestCase` tests hang inside the Windows sandbox due
+to blocked loopback sockets/pipes.
+
 ## Skills
 
 Task-specific procedures live in `.agents/skills/` and load on demand:
