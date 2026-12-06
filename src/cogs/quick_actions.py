@@ -1,3 +1,4 @@
+import asyncio
 import discord
 import logging
 from src.cfg.main import ConfigReader
@@ -247,6 +248,7 @@ class SkipConfirmationView(discord.ui.View):
     def __init__(self, bot):
         super().__init__(timeout=None)
         self.bot = bot
+        self._processing = False
 
     @discord.ui.button(
         label="Confirm Skip",
@@ -257,30 +259,40 @@ class SkipConfirmationView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ):
         """Confirm and execute skip command."""
-        await interaction.response.defer(ephemeral=True)
+        if self._processing:
+            return
+        self._processing = True
+        self.stop()
 
         if not self.bot.game.daily_q:
-            await interaction.followup.send(
-                "There is no active question to skip.", ephemeral=True
+            await interaction.response.edit_message(
+                content="There is no active question to skip.", view=None
             )
             return
 
+        await interaction.response.edit_message(
+            content="⏳ Skipping question...", view=None
+        )
+
         try:
-            if self.bot.game.reset_daily_question():
+            reveal_msg = self.bot.game.get_skip_reveal_message(auto=False)
+            if await asyncio.to_thread(self.bot.game.reset_daily_question):
                 new_question = self.bot.game.daily_q
                 question_content = self.bot.game.format_question(new_question)
+                player_tag = self.bot.get_player_role_mention(interaction.guild)
+                await interaction.channel.send(reveal_msg)
                 await interaction.channel.send(
-                    f"The daily question has been skipped. The new question is:\n{question_content}"
+                    f"{player_tag}The new question is:\n{question_content}",
+                    view=GameActionView(self.bot),
                 )
-                await interaction.followup.send("✅ Question skipped.", ephemeral=True)
+                await interaction.edit_original_response(content="✅ Question skipped.")
             else:
-                await interaction.followup.send(
-                    "❌ Failed to skip the daily question. Check the logs.",
-                    ephemeral=True,
+                await interaction.edit_original_response(
+                    content="❌ Failed to skip the daily question. Check the logs."
                 )
         except Exception as e:
             logging.error(f"Error skipping question: {e}")
-            await interaction.followup.send(f"❌ Error: {e}", ephemeral=True)
+            await interaction.edit_original_response(content=f"❌ Error: {e}")
 
 
 class AddAnswerConfirmationView(discord.ui.View):
@@ -598,7 +610,7 @@ class GameActionView(discord.ui.View):
         self.bot = bot
 
         # Load emoji from config and update button labels
-        config = ConfigReader()
+        config = getattr(bot, "config", None) or ConfigReader()
         emoji_jinx = config.get("JBOT_EMOJI_JINXED", "🧙")
         emoji_insure = config.get("JBOT_EMOJI_INSURED", "🛡️")
         emoji_rest = config.get("JBOT_EMOJI_REST", "😴")

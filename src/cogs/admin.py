@@ -1,8 +1,10 @@
+import asyncio
 import logging
 
 import discord
 from discord.ext import commands
 
+from src.cogs.quick_actions import GameActionView
 from src.core.subscriber import Subscriber
 from src.core.guess_display import (
     format_answer_correction_applied,
@@ -219,11 +221,15 @@ class Admin(commands.Cog):
             await ctx.send("There is no active question to skip.")
             return
 
-        if self.bot.game.reset_daily_question():
+        reveal_msg = self.bot.game.get_skip_reveal_message(auto=False)
+        if await asyncio.to_thread(self.bot.game.reset_daily_question):
             new_question = self.bot.game.daily_q
             question_content = self.bot.game.format_question(new_question)
+            player_tag = self.bot.get_player_role_mention(ctx.guild)
+            await ctx.send(reveal_msg)
             await ctx.send(
-                f"The daily question has been skipped. The new question is:\n{question_content}"
+                f"{player_tag}The new question is:\n{question_content}",
+                view=GameActionView(self.bot),
             )
         else:
             await ctx.send("Failed to skip the daily question. Check the logs.")

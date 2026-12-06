@@ -69,8 +69,10 @@ class QuickActionTestCase(unittest.IsolatedAsyncioTestCase):
         # The Discord bot and its scheduler tasks are the external boundary.
         self.bot = MagicMock()
         self.bot.game = self.game
+        self.bot.config = stack.config
         self.bot.player_manager = self.player_manager
         self.bot.data_manager = self.data_manager
+        self.bot.get_player_role_mention.return_value = "<@&999>\n"
         self.bot.morning_message_task.is_running.return_value = False
         self.bot.evening_message_task.is_running.return_value = False
 
@@ -600,20 +602,49 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
         success_interaction = AsyncMock()
         await button.callback(success_interaction)
 
-        success_interaction.channel.send.assert_awaited_once()
-        self.assertIn(
-            "Replacement question?", success_interaction.channel.send.call_args.args[0]
+        # Immediately removes the confirmation view so it cannot be clicked again.
+        success_interaction.response.edit_message.assert_awaited_once_with(
+            content="⏳ Skipping question...", view=None
+        )
+        self.assertTrue(view.is_finished())
+
+        # Reveals old answer first, then posts new question tagged with @players.
+        self.assertEqual(success_interaction.channel.send.await_count, 2)
+        reveal_call, new_q_call = success_interaction.channel.send.await_args_list
+        self.assertIn("The daily question has been skipped.", reveal_call.args[0])
+        self.assertIn("4", reveal_call.args[0])
+        self.assertTrue(
+            new_q_call.args[0].startswith("<@&999>\nThe new question is:\n")
+        )
+        self.assertIn("Replacement question?", new_q_call.args[0])
+        self.assertIsInstance(new_q_call.kwargs["view"], GameActionView)
+        success_interaction.edit_original_response.assert_awaited_once_with(
+            content="✅ Question skipped."
         )
         self.assertEqual(self.game.daily_q.question, "Replacement question?")
         self.assertNotEqual(self.game.daily_question_id, original_id)
 
+        # A second click on the same view instance is ignored.
+        duplicate_interaction = AsyncMock()
+        await button.callback(duplicate_interaction)
+        duplicate_interaction.response.edit_message.assert_not_awaited()
+        duplicate_interaction.channel.send.assert_not_awaited()
+
+        # Failure on a fresh confirmation view does not reveal the active answer.
         replacement_id = self.game.daily_question_id
         self.stack.question_selector.get_random_question.return_value = None
+        failure_view = SkipConfirmationView(self.bot)
+        failure_button = find_child(failure_view, "admin:skip_confirm")
         failure_interaction = AsyncMock()
-        await button.callback(failure_interaction)
+        await failure_button.callback(failure_interaction)
 
+        failure_interaction.response.edit_message.assert_awaited_once_with(
+            content="⏳ Skipping question...", view=None
+        )
+        failure_interaction.channel.send.assert_not_awaited()
         self.assertIn(
-            "Failed to skip", failure_interaction.followup.send.call_args.args[0]
+            "Failed to skip",
+            failure_interaction.edit_original_response.call_args.kwargs["content"],
         )
         self.assertEqual(self.game.daily_question_id, replacement_id)
         self.assertEqual(self.game.daily_q.question, "Replacement question?")

@@ -23,6 +23,7 @@ from src.core.data_manager import DataManager
 from src.core.game_runner import GameRunner
 from src.core.player_manager import PlayerManager
 from src.core.state import DailyPlayerState
+from tests.src.cogs._game_stack import build_game_stack
 from tests.src.core._powerup_helpers import make_config
 
 
@@ -65,6 +66,7 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         interaction.user.display_name = "Target" if user_id == 202 else "Attacker"
         interaction.user.mention = f"<@{user_id}>"
         interaction.response.defer = AsyncMock()
+        interaction.response.edit_message = AsyncMock()
         interaction.response.send_message = AsyncMock()
         interaction.response.send_modal = AsyncMock()
         interaction.followup.send = AsyncMock()
@@ -382,22 +384,15 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(button_state, slash_state)
 
     async def _run_skip(self, use_button: bool):
-        class FakeGame:
-            def __init__(self):
-                self.daily_q = "Old question"
-                self.reset_calls = 0
-
-            def reset_daily_question(self):
-                self.reset_calls += 1
-                self.daily_q = "New question"
-                return True
-
-            @staticmethod
-            def format_question(question):
-                return question
-
-        game = FakeGame()
-        bot = SimpleNamespace(game=game)
+        stack = build_game_stack(self, players=(("100", "Alice"),))
+        stack.question_selector.get_random_question.return_value = Question(
+            "New question?", "NewAnswer", "Trivia", 200
+        )
+        bot = SimpleNamespace(
+            game=stack.game,
+            config=stack.config,
+            get_player_role_mention=lambda guild: "<@&999>\n",
+        )
         if use_button:
             view = SkipConfirmationView(bot)
             button = next(
@@ -407,17 +402,20 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
             )
             interaction = self._interaction(100)
             await button.callback(interaction)
-            public = interaction.channel.send.call_args.args[0]
+            public = [call.args[0] for call in interaction.channel.send.await_args_list]
         else:
             cog = Admin(bot)
             ctx = MagicMock()
             ctx.defer = AsyncMock()
             ctx.send = AsyncMock()
             await cog.skip.callback(cog, ctx)
-            public = ctx.send.call_args.args[0]
-        return public, game.reset_calls
+            public = [call.args[0] for call in ctx.send.await_args_list]
+        return public, stack.game.daily_q.question
 
     async def test_skip_slash_and_confirmation_have_matching_outcomes(self):
         slash = await self._run_skip(False)
         button = await self._run_skip(True)
         self.assertEqual(button, slash)
+        self.assertEqual(len(slash[0]), 2)
+        self.assertIn("The daily question has been skipped.", slash[0][0])
+        self.assertTrue(slash[0][1].startswith("<@&999>\nThe new question is:\n"))
