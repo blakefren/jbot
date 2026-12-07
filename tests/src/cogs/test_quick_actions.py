@@ -157,30 +157,17 @@ class TestGameActionView(QuickActionTestCase):
         )
         interaction.response.send_modal.assert_not_awaited()
 
-    async def test_answer_button_limits_previous_guesses_placeholder(self):
-        self._log_wrong_guesses(123, [f"wrong guess {i}" for i in range(20)])
+    async def test_answer_modal_uses_default_placeholder_with_or_without_history(self):
+        modal = AnswerModal(self.bot, "Question", 123)
+        self.assertEqual(modal.answer_input.placeholder, "Type your answer here...")
+
+        self._log_wrong_guesses(123, [f"wrong guess {i}" for i in range(10)])
         interaction = make_interaction(123)
 
         await self._button("trivia:answer").callback(interaction)
 
         modal = interaction.response.send_modal.call_args.args[0]
         self.assertIsInstance(modal, AnswerModal)
-        self.assertLessEqual(len(modal.answer_input.placeholder), 100)
-        self.assertIn("(truncated)", modal.answer_input.placeholder)
-        self.assertIn("wrong guess 0", modal.answer_input.placeholder)
-
-    async def test_answer_modal_placeholder_boundary_and_long_single_guess(self):
-        prefix = "Your previous guesses:\n1. "
-        for player_id, guess_length in ((301, 100 - len(prefix)), (302, 500)):
-            with self.subTest(guess_length=guess_length):
-                self._log_wrong_guesses(player_id, ["x" * guess_length])
-                modal = AnswerModal(self.bot, "Question", player_id)
-                placeholder = modal.answer_input.placeholder
-                self.assertLessEqual(len(placeholder), 100)
-                self.assertEqual("(truncated)" in placeholder, guess_length == 500)
-
-    async def test_answer_modal_without_history_shows_default_placeholder(self):
-        modal = AnswerModal(self.bot, "Question", 123)
         self.assertEqual(modal.answer_input.placeholder, "Type your answer here...")
 
     async def test_answer_modal_long_history_still_sends_feedback_and_announcement(

@@ -68,13 +68,10 @@ class GuessHandler:
         """
         if not self.daily_question_id:
             return []
-        guesses = self.data_manager.read_guess_history(user_id=player_id)
-        # Only include guesses for the current daily question
-        return [
-            g.get("guess_text")
-            for g in guesses
-            if g.get("daily_question_id") == self.daily_question_id
-        ]
+        guesses = self.data_manager.read_guess_history(
+            user_id=player_id, daily_question_id=self.daily_question_id
+        )
+        return [g.get("guess_text") for g in guesses]
 
     def has_answered_correctly_today(self, player_id: int) -> bool:
         """
@@ -83,13 +80,10 @@ class GuessHandler:
         if not self.daily_question_id:
             return False
 
-        guesses = self.data_manager.read_guess_history(user_id=player_id)
-        for guess in guesses:
-            if guess.get("daily_question_id") == self.daily_question_id and guess.get(
-                "is_correct"
-            ):
-                return True
-        return False
+        guesses = self.data_manager.read_guess_history(
+            user_id=player_id, daily_question_id=self.daily_question_id
+        )
+        return any(guess.get("is_correct") for guess in guesses)
 
     @serialize_game_action
     def handle_guess(

@@ -7,9 +7,7 @@ from src.core.guess_display import (
     format_answer_correction_applied,
     format_answer_correction_preview,
     is_answer_revealed,
-    format_guesses,
     process_guess,
-    truncate_discord_text,
 )
 from src.core.powerup import PowerUpError
 
@@ -18,8 +16,7 @@ class AnswerModal(discord.ui.Modal):
     """Modal for players to submit their answer to the daily trivia question.
 
     The question text is shown in the channel message; players click the Answer button
-    and type their answer here when ready. Previous guesses for this question are
-    displayed in the input placeholder for reference.
+    and type their answer here when ready.
     """
 
     def __init__(self, bot, question_text: str, player_id: int):
@@ -28,26 +25,10 @@ class AnswerModal(discord.ui.Modal):
         self.question_text = question_text
         self.player_id = player_id
 
-        # Fetch and format previous guesses for this player on this question
-        daily_question_id = bot.game.daily_question_id
-        if daily_question_id:
-            guesses = bot.game.data_manager.read_guess_history(
-                user_id=player_id, daily_question_id=daily_question_id
-            )
-            guesses_placeholder = (
-                truncate_discord_text(
-                    "Your previous guesses:\n" + format_guesses(guesses), 100
-                )
-                if guesses
-                else "Type your answer here..."
-            )
-        else:
-            guesses_placeholder = "Type your answer here..."
-
         # Add a text input field for the answer
         self.answer_input = discord.ui.TextInput(
             label="Your Answer",
-            placeholder=guesses_placeholder,
+            placeholder="Type your answer here...",
             required=True,
             max_length=500,
             style=discord.TextStyle.paragraph,
@@ -735,7 +716,7 @@ class GameActionView(discord.ui.View):
                 )
                 return
 
-        # Show the modal with the question displayed and previous guesses
+        # Show the answer modal
         modal = AnswerModal(
             self.bot, self.bot.game.daily_q.question, interaction.user.id
         )
