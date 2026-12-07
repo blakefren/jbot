@@ -29,6 +29,7 @@ DIFFICULTY_VALUES = {"Low": 100, "Medium": 200, "High": 300}
 # Additive modifier applied to a player's base guess accuracy per difficulty tier.
 # Hard questions are harder to answer correctly; easy questions give a small boost.
 DIFFICULTY_ACC_MODIFIER = {"Low": 0.05, "Medium": 0.0, "High": -0.20}
+ACCURACY_MAP = {"Perfect": 1.0, "High": 0.98, "Usually": 0.90, "Sometimes": 0.60}
 
 # --- Real Config ---
 from src.cfg.main import ConfigReader
@@ -113,19 +114,77 @@ class Strategy:
             # Early usage: Before game starts
             return base_time - datetime.timedelta(minutes=5)
 
+    def _create_guess_for_profile(
+        self, player_id: str, game_state: "GameState", speed: str, correctness: str
+    ) -> GuessEvent:
+        """Create a guess event from a player's speed and correctness profile."""
+        base_time = game_state.base_time
+        difficulty = game_state.difficulty
+
+        if speed == "Fast":
+            delta = datetime.timedelta(minutes=random.randint(0, 5))
+        elif speed == "Slow":
+            delta = datetime.timedelta(minutes=random.randint(360, 720))
+        else:  # Average
+            delta = datetime.timedelta(minutes=random.randint(0, 60))
+        timestamp = base_time + delta
+
+        if correctness == "Perfect":
+            acc = 1.0
+        else:
+            acc = max(
+                0.0,
+                min(
+                    1.0,
+                    ACCURACY_MAP.get(correctness, GUESS_ACCURACY)
+                    + DIFFICULTY_ACC_MODIFIER[difficulty],
+                ),
+            )
+        text = "answer" if random.random() < acc else "wrong"
+        return GuessEvent(timestamp=timestamp, user_id=player_id, guess_text=text)
+
 
 class BenchmarkStrategy(Strategy):
-    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
-        # Simple consistent behavior matching global config
-        return [self._create_guess(player_id, game_state)]
+    """
+    Single perfect baseline player: always guesses correctly before the hint,
+    never uses powerups, and cannot be targeted by powerups.
+    """
 
-    def _create_guess(self, player_id, game_state):
-        base_time = game_state.base_time
-        delta = datetime.timedelta(minutes=random.randint(0, ANSWER_WINDOW_MINUTES))
-        timestamp = base_time + delta
-        # Use Global Accuracy
-        text = "answer" if random.random() < GUESS_ACCURACY else "wrong"
-        return GuessEvent(timestamp=timestamp, user_id=player_id, guess_text=text)
+    def __init__(self, name="Benchmark"):
+        super().__init__(name)
+        self.core_strategy = name
+        self.speed = "Average"
+        self.correctness = "Perfect"
+        self.aggression = "N/A"
+
+    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
+        # Fixed pre-hint timestamp (after Fast 0-5m window) so the perfect baseline
+        # earns first_try + before_hint + streak without random fastest-bonus noise.
+        timestamp = game_state.base_time + datetime.timedelta(minutes=30)
+        return [GuessEvent(timestamp=timestamp, user_id=player_id, guess_text="answer")]
+
+
+class UntargetableStrategy(BenchmarkStrategy):
+    """
+    Imperfect control player: guesses with the same speed/correctness model as
+    procedural players, never uses powerups, and cannot be targeted by powerups.
+    Comparing Benchmark -> Untargetable isolates guess-correctness/speed impact;
+    comparing Untargetable -> Passive isolates the impact of being targeted.
+    """
+
+    def __init__(self, name="Untargetable", speed="Average", correctness="Usually"):
+        super().__init__(name)
+        self.core_strategy = name
+        self.speed = speed
+        self.correctness = correctness
+        self.aggression = "N/A"
+
+    def decide_action(self, player_id: str, game_state: "GameState") -> list[GameEvent]:
+        return [
+            self._create_guess_for_profile(
+                player_id, game_state, self.speed, self.correctness
+            )
+        ]
 
 
 class ProceduralStrategy(Strategy):
@@ -240,30 +299,9 @@ class ProceduralStrategy(Strategy):
         return events
 
     def _create_guess(self, player_id, game_state):
-        base_time = game_state.base_time
-        difficulty = game_state.difficulty
-
-        # Speed
-        if self.speed == "Fast":
-            # 0-5 mins
-            delta = datetime.timedelta(minutes=random.randint(0, 5))
-            timestamp = base_time + delta
-        elif self.speed == "Slow":
-            # 6-12 hours
-            delta = datetime.timedelta(minutes=random.randint(360, 720))
-            timestamp = base_time + delta
-        else:  # Average
-            delta = datetime.timedelta(minutes=random.randint(0, 60))
-            timestamp = base_time + delta
-
-        # Accuracy: player's innate skill ± difficulty modifier
-        acc_map = {"Perfect": 1.0, "High": 0.98, "Usually": 0.90, "Sometimes": 0.60}
-        acc = min(
-            1.0,
-            acc_map.get(self.correctness, 0.90) + DIFFICULTY_ACC_MODIFIER[difficulty],
+        return self._create_guess_for_profile(
+            player_id, game_state, self.speed, self.correctness
         )
-        text = "answer" if random.random() < acc else "wrong"
-        return GuessEvent(timestamp=timestamp, user_id=player_id, guess_text=text)
 
 
 class AdaptiveStrategy(ProceduralStrategy):
@@ -411,6 +449,7 @@ class GameState:
         days_observed: int = 0,
         jinxed_counts: dict[str, int] = None,
         recent_jinx_rate: float = PRIOR_ATTACK_RATE,
+        untargetable_ids: set[str] | None = None,
     ):
         self.players = players
         self.base_time = base_time
@@ -423,6 +462,9 @@ class GameState:
         self.days_observed = days_observed
         self.jinxed_counts = jinxed_counts if jinxed_counts is not None else {}
         self.recent_jinx_rate = recent_jinx_rate
+        self.untargetable_ids = (
+            untargetable_ids if untargetable_ids is not None else set()
+        )
         # A player can be the target of one jinx per day.
         self.claimed_targets: dict[str, set] = {"jinx": set()}
         # When each resting player rested today; resters can't be targeted afterwards.
@@ -450,7 +492,7 @@ class GameState:
             p
             for p in self.players.values()
             if p.id != attacker_id
-            and not p.id.startswith("benchmark")
+            and p.id not in self.untargetable_ids
             and p.id not in claimed
             and not (p.id in self.rest_times and self.rest_times[p.id] < at)
         ]
@@ -483,20 +525,36 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
 
     players = {}
     player_strategies = {}
+    untargetable_ids: set[str] = set()
 
-    # 1. Benchmark (Control Group)
-    for i in range(20):
-        pid = f"benchmark_{i+1}"
-        players[pid] = Player(id=pid, name=f"Benchmark_{i+1}")
-        player_strategies[pid] = BenchmarkStrategy("Benchmark")
+    speeds = ["Fast", "Average", "Slow"]
+    corrects = ["High", "Usually", "Sometimes"]
+    aggressions = ["Aggressive", "Frequent", "Rarely"]
+    cores = ["Troll", "Insurer", "Rester", "Random", "Passive"]
 
-    # 1b. The Ideal Player (Validation Check)
-    # Passive, Fast, Perfect Accuracy
+    # 1. Benchmark: Single Perfect Player (100% accuracy, no powerups, untargetable)
     pid = "perfect_one"
-    players[pid] = Player(id=pid, name="Perfect_Player")
-    ps = ProceduralStrategy("Passive", "Fast", "Perfect", "Rarely", "Passive")
-    ps.correctness = "Perfect"  # Explicit set
-    player_strategies[pid] = ps
+    players[pid] = Player(id=pid, name="Perfect_Benchmark")
+    player_strategies[pid] = BenchmarkStrategy("Benchmark")
+    untargetable_ids.add(pid)
+
+    # 1b. Imperfect Untargetable Control Group (270 players: 30 per Speed × Correctness)
+    # Same guessing model and sample scale as Passive (~300), no powerups, untargetable.
+    # - Benchmark vs Untargetable isolates guess-correctness / speed impact.
+    # - Untargetable vs Passive isolates the impact of being targeted by powerups.
+    ctrl_idx = 0
+    for s in speeds:
+        for c in corrects:
+            for _ in range(30):
+                ctrl_idx += 1
+                pid = f"untargetable_{ctrl_idx}"
+                players[pid] = Player(
+                    id=pid, name=f"Untargetable_{s[0]}{c[0]}_{ctrl_idx}"
+                )
+                player_strategies[pid] = UntargetableStrategy(
+                    "Untargetable", speed=s, correctness=c
+                )
+                untargetable_ids.add(pid)
 
     # 1c. Adaptive Players
     # Create a few distinct Adaptive types to see range
@@ -525,11 +583,6 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
         )
 
     # 2. Random Population Coverage
-    speeds = ["Fast", "Average", "Slow"]
-    corrects = ["High", "Usually", "Sometimes"]
-    aggressions = ["Aggressive", "Frequent", "Rarely"]
-    cores = ["Troll", "Insurer", "Rester", "Random", "Passive"]
-
     for i in range(1500):  # Increased from 500 to 1500 players
         pid = f"player_{i+1}"
 
@@ -587,6 +640,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             days_observed=day,
             jinxed_counts=jinxed_counts,
             recent_jinx_rate=recent_jinx_rate,
+            untargetable_ids=untargetable_ids,
         )
 
         # Phase 1: guesses and rests, in random order.
@@ -629,7 +683,8 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             if state.attacked_by:
                 jinxed_counts[pid] += 1
                 day_jinxed += 1
-        recent_jinx_rate = day_jinxed / max(1, len(players))
+        targetable_count = max(1, len(players) - len(untargetable_ids))
+        recent_jinx_rate = day_jinxed / targetable_count
         prev_streak_keepers = {
             pid
             for pid, state in simulator.daily_state.items()
@@ -667,18 +722,26 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             elif p.pending_rest_multiplier > 0.0:
                 p.pending_rest_multiplier = 0.0
 
-        # Record per-day stats for difficulty analysis (sampled every 3rd day)
+        # Record per-day stats for difficulty & targeting analysis
         if day % sample_every == 0:
             for pid, result in daily_results.items():
                 strat = player_strategies[pid]
+                state = simulator.daily_state[pid]
                 core = getattr(strat, "core_strategy", strat.name)
                 daily_records.append(
                     {
+                        "day": day + 1,
+                        "player_id": pid,
                         "difficulty": difficulty,
                         "core_strategy": core,
+                        "correctness": getattr(strat, "correctness", "N/A"),
+                        "speed": getattr(strat, "speed", "N/A"),
+                        "targetable": pid not in untargetable_ids,
                         "score_earned": result["score_earned"],
+                        "score_stolen": state.score_stolen,
                         "rested": pid in resting_pids,
-                        "correct": result["streak_delta"] > 0,
+                        "correct": state.is_correct,
+                        "was_targeted": bool(state.attacked_by),
                         "powerup_type": (
                             "rest"
                             if pid in resting_pids
@@ -704,14 +767,17 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
 
     # 3. Report
     print("\n--- Final Results (Top 10 Players) ---")
-    print(f"{'Strategy':<15} | {'Name':<15} | {'Score':<10} | {'Streak':<10}")
-    print("-" * 60)
+    print(f"{'Strategy':<15} | {'Name':<22} | {'Score':<10} | {'Streak':<10}")
+    print("-" * 67)
 
     # Aggregates
     strat_scores = defaultdict(list)
     speed_scores = defaultdict(list)
     correct_scores = defaultdict(list)
     aggro_scores = defaultdict(list)
+    untargetable_by_corr = defaultdict(list)
+    passive_by_corr = defaultdict(list)
+    passive_jinxed_by_corr = defaultdict(list)
 
     sorted_players = sorted(players.values(), key=lambda p: p.score, reverse=True)
 
@@ -719,31 +785,29 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     for p in sorted_players:
         s_obj = player_strategies[p.id]
         strat_name = s_obj.name
-
-        if p.id == "perfect_one":
-            strat_name = "Perfect"  # Separate bucket
-
         strat_scores[strat_name].append(p.score)
 
-        # Dimension aggregation (skip Benchmark as it's not procedural)
+        # Dimension aggregation (playable procedural/adaptive players)
         if isinstance(s_obj, ProceduralStrategy):
             speed_scores[s_obj.speed].append(p.score)
             correct_scores[s_obj.correctness].append(p.score)
             aggro_scores[s_obj.aggression].append(p.score)
+            if s_obj.core_strategy == "Passive":
+                passive_by_corr[s_obj.correctness].append(p.score)
+                passive_jinxed_by_corr[s_obj.correctness].append(
+                    jinxed_counts[p.id] / days
+                )
+        elif isinstance(s_obj, UntargetableStrategy):
+            untargetable_by_corr[s_obj.correctness].append(p.score)
 
     # Only print top 10 players
     for p in sorted_players[:10]:
         s_obj = player_strategies[p.id]
-        strat_name = s_obj.name
-
-        if p.id == "perfect_one":
-            strat_name = "Perfect"
-
         print(
-            f"{strat_name:<15} | {p.name:<15} | {p.score:<10} | {p.answer_streak:<10}"
+            f"{s_obj.name:<15} | {p.name:<22} | {p.score:<10} | {p.answer_streak:<10}"
         )
 
-    print("\n--- Performance Ratio by Strategy (vs Benchmark) ---")
+    print("\n--- Performance Ratio by Strategy (vs Perfect Benchmark) ---")
 
     def calculate_stats(scores):
         if not scores:
@@ -766,7 +830,7 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
 
     def print_stats_table(title, data_dict):
         print(f"\n{title}")
-        print(f"Benchmark Score: {benchmark_mean:.1f} ± {benchmark_moe:.1f}")
+        print(f"Perfect Benchmark Score: {benchmark_mean:.1f}")
         print("-" * 75)
         print(f"{'Category':<15} | {'Ratio':<18} | {'Avg Score':<15}")
         print("-" * 75)
@@ -805,15 +869,49 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
     # 1. Strategy
     print_stats_table("--- By Core Strategy ---", strat_scores)
 
-    # 2. Dimensions
+    # 2. Baseline Breakdown: Correctness vs. Targeting EV
+    print("\n--- Baseline Breakdown: Correctness & Targeting EV ---")
+    print(
+        f"{'Correctness':<12} | {'Untargetable':<14} | {'vs Perfect':<16} | "
+        f"{'Passive':<14} | {'Target EV (Δ)':<16} | {'Jinx %/day':<10}"
+    )
+    print("-" * 96)
+    for tier in ["High", "Usually", "Sometimes"]:
+        u_mean, _, _ = calculate_stats(untargetable_by_corr[tier])
+        p_mean, _, _ = calculate_stats(passive_by_corr[tier])
+        corr_ev = u_mean - benchmark_mean
+        target_ev = p_mean - u_mean
+        jinx_pct = (
+            sum(passive_jinxed_by_corr[tier]) / len(passive_jinxed_by_corr[tier])
+            if passive_jinxed_by_corr[tier]
+            else 0.0
+        )
+        print(
+            f"{tier:<12} | {u_mean:>7.1f} ({u_mean/benchmark_mean:.3f}) | "
+            f"{corr_ev:>+7.1f} ({corr_ev/days:>+5.1f}/d) | "
+            f"{p_mean:>7.1f} ({p_mean/benchmark_mean:.3f}) | "
+            f"{target_ev:>+7.1f} ({target_ev/days:>+5.1f}/d) | "
+            f"{jinx_pct:>8.1%}"
+        )
+    u_all, _, _ = calculate_stats(strat_scores["Untargetable"])
+    p_all, _, _ = calculate_stats(strat_scores["Passive"])
+    all_jinx = [r for rates in passive_jinxed_by_corr.values() for r in rates]
+    all_jinx_pct = sum(all_jinx) / len(all_jinx) if all_jinx else 0.0
+    print("-" * 96)
+    print(
+        f"{'Overall':<12} | {u_all:>7.1f} ({u_all/benchmark_mean:.3f}) | "
+        f"{u_all - benchmark_mean:>+7.1f} ({(u_all - benchmark_mean)/days:>+5.1f}/d) | "
+        f"{p_all:>7.1f} ({p_all/benchmark_mean:.3f}) | "
+        f"{p_all - u_all:>+7.1f} ({(p_all - u_all)/days:>+5.1f}/d) | "
+        f"{all_jinx_pct:>8.1%}"
+    )
+
+    # 3. Dimensions
     print_stats_table("--- By Answer Speed ---", speed_scores)
     print_stats_table("--- By Correctness ---", correct_scores)
     print_stats_table("--- By Aggression ---", aggro_scores)
 
     return  # End run
-
-    # Old reporting code below is replaced by function above
-    # ...
 
 
 if __name__ == "__main__":
