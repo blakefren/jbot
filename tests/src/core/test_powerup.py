@@ -402,8 +402,8 @@ class TestJinxBehavior(_PowerUpManagerTests):
         self.assertIn("25 pts", message)
         self.assertIn("2 streak days", message)
 
-    def test_late_retroactive_jinx_logs_late_usage(self):
-        """A jinx by an attacker who already answered is logged as jinx_late."""
+    def test_late_retroactive_jinx_logs_jinx_usage(self):
+        """A jinx by an attacker who already answered logs canonical 'jinx'."""
         self.stack.mark_answered_today("1")
         target = self.manager._get_daily_state("2")
         target.is_correct = True
@@ -411,7 +411,7 @@ class TestJinxBehavior(_PowerUpManagerTests):
 
         self.manager.jinx("1", "2", self.qid)
 
-        self.assertEqual(self.stack.usages()[-1], ("1", "jinx_late", "2", self.qid))
+        self.assertEqual(self.stack.usages()[-1], ("1", "jinx", "2", self.qid))
 
     def test_jinx_early_forward_target_never_answers(self):
         """Early-forward jinx: target never answers, so no points move and the cost stands."""

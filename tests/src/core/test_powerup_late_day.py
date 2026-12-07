@@ -83,12 +83,12 @@ class TestJinxLateDay(unittest.TestCase):
         self.assertEqual(self.players["attacker"].score, initial_score)
         self.assertEqual(self.players["attacker"].answer_streak, 1)
 
-    def test_late_jinx_logs_jinx_late_type(self):
-        """DB records 'jinx_late' for this variant."""
+    def test_late_jinx_logs_jinx_type(self):
+        """DB records canonical 'jinx' even when the attacker already answered."""
         self._setup()
         self.manager.jinx("attacker", "target", question_id=self.qid)
         self.assertEqual(
-            self.stack.usages(), [("attacker", "jinx_late", "target", self.qid)]
+            self.stack.usages(), [("attacker", "jinx", "target", self.qid)]
         )
 
     def test_late_jinx_forward_sets_jinxed_by_on_target(self):
@@ -223,11 +223,11 @@ class TestSimulatorJinxLate(unittest.TestCase):
                 user_id="T",
                 guess_text=self.ANSWER,
             ),
-            # Attacker then jinxes (late-day)
+            # Attacker then jinxes (late-day, logged as canonical 'jinx')
             PowerUpEvent(
                 timestamp="2023-01-01 10:10:00",
                 user_id="A",
-                powerup_type="jinx_late",
+                powerup_type="jinx",
                 target_user_id="T",
             ),
         ]
@@ -259,7 +259,7 @@ class TestSimulatorJinxLate(unittest.TestCase):
             PowerUpEvent(
                 timestamp="2023-01-01 10:05:00",
                 user_id="A",
-                powerup_type="jinx_late",
+                powerup_type="jinx",
                 target_user_id="T",
             ),
             # T answers after being jinxed
@@ -282,8 +282,8 @@ class TestSimulatorJinxLate(unittest.TestCase):
         self.assertEqual(results["A"]["score_earned"], 179)
         self.assertEqual(results["T"]["score_earned"], 119)
 
-    def test_jinx_late_retro_transfers_share_to_attacker(self):
-        """jinx_late with target already answered transfers share of total points."""
+    def test_legacy_jinx_late_retro_transfers_share_to_attacker(self):
+        """Legacy 'jinx_late' rows in DB continue to replay identically to 'jinx'."""
         initial_states = {
             "A": Player(id="A", name="Attacker", score=100, answer_streak=2),
             "T": Player(id="T", name="Target", score=100, answer_streak=6),

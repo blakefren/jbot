@@ -71,8 +71,8 @@ attacker_user_id TEXT
 |---|---|
 | `rest` | Player invokes `/power rest` during active question |
 | `rest_wakeup` | Rest multiplier applied at next correct guess |
-| `jinx` | Daytime jinx where the attacker has not yet answered (early-forward and early-retroactive) |
-| `jinx_late` | Jinx when the attacker has already answered today |
+| `jinx` | Daytime jinx (including after the attacker has answered) |
+| `jinx_late` | Legacy late-day jinx row (no longer written; replayed identically to `jinx`) |
 | `jinx_preload` | Overnight jinx before question goes live |
 | `insure` | Daytime insure (including after the player has answered) |
 | `insure_preload` | Overnight insure before question goes live |
@@ -326,7 +326,7 @@ answer changes via `/admin add_answer`) recalculate scores accurately.
 | `powerup_type` DB value | Behavior |
 |---|---|
 | `rest` | Rest applied; pending attacks cancelled |
-| `jinx`, `jinx_late`, `jinx_preload` | Streak cost charged (with late-day streak bonus recalculation if already correct); jinx applied (forward or retroactive based on target state at replay time) |
+| `jinx`, `jinx_preload` (and legacy `jinx_late`) | Streak cost charged (with late-day streak bonus recalculation if already correct); jinx applied (forward or retroactive based on target state at replay time) |
 | `insure`, `insure_preload` | Rejected if `is_resting` or (`attacked_by` and `is_correct`); otherwise streak cost charged (with late-day streak bonus recalculation if already correct) and `is_insured = True` |
 | `rest_wakeup`, `crowd_wisdom`, `insure_bonus` | Skipped — derived markers recomputed during `handle_guess` / `end_of_day` |
 

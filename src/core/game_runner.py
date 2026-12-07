@@ -729,6 +729,7 @@ class GameRunner:
                 user_id = p["user_id"]
                 target_id = p["target_user_id"]
 
+                # "jinx_late" retained for historical leaderboard badge rendering
                 if p_type in ("jinx", "jinx_late", "jinx_preload"):
                     if show_daily_bonuses:
                         if target_id and target_id in players_answered_correctly_today:

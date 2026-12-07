@@ -230,6 +230,7 @@ class DailyGameReducer:
             str(event.target_user_id) if event.target_user_id is not None else None
         )
 
+        # "jinx_late" retained so historical DB rows still replay identically to "jinx"
         if (
             event.powerup_type in {"jinx", "jinx_late", "jinx_preload"}
             and target_id

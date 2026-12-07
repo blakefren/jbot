@@ -255,7 +255,7 @@ class TestVerifyDailyPlay(unittest.TestCase):
 
         # Events: A guesses correctly, B jinxes retroactively (after A answered)
         self._guess(player_a_id)
-        self._powerup(player_b_id, "jinx_late", player_a_id, "2024-01-15 10:05:00")
+        self._powerup(player_b_id, "jinx", player_a_id, "2024-01-15 10:05:00")
 
         # DB state: Matches expected from simulator
         # A: 100 initial + 168 earned - 35 jinx = 233 final

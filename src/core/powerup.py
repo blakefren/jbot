@@ -664,15 +664,13 @@ class PowerUpManager(BaseManager):
             PowerUpEvent(
                 timestamp=None,
                 user_id=attacker_id,
-                powerup_type="jinx_late" if is_late_day else "jinx",
+                powerup_type="jinx",
                 target_user_id=target_id,
             ),
             initial_streak=engine_streak,
         )
         self._raise_for_rejected_powerup(transition, target_id)
-        self.data_manager.log_powerup_usage(
-            attacker_id, "jinx_late" if is_late_day else "jinx", target_id, question_id
-        )
+        self.data_manager.log_powerup_usage(attacker_id, "jinx", target_id, question_id)
 
         deducted = transition.streak_deducted
         transferred = transition.jinx_transfer

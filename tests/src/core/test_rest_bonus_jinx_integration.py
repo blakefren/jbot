@@ -74,11 +74,11 @@ def test_rest_bonus_jinx_integration():
         GuessEvent(
             timestamp=guess_time, user_id=player_a_id, guess_text="correct_answer"
         ),
-        # Player B does a late jinx (2 hours later, after A already answered)
+        # Player B does a retroactive jinx (2 hours later, after A already answered)
         PowerUpEvent(
             timestamp=jinx_time,
             user_id=player_b_id,
-            powerup_type="jinx_late",
+            powerup_type="jinx",
             target_user_id=player_a_id,
         ),
     ]
