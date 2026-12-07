@@ -116,7 +116,7 @@ Forward power-ups (target hasn't answered) carry risk: the target might not answ
 
 Streaks serve multiple roles simultaneously — and the tension between those roles is the core meta-game driver:
 
-- **Scoring**: The uncapped streak bonus (`+5/day` starting at day 2) rewards consistent daily play.
+- **Scoring**: The soft-capped streak bonus (exponentially approaching `JBOT_STREAK_MAX_BONUS`, starting at day 2) rewards consistent daily play while curbing runaway leads.
 - **Combat currency**: Both **Jinx** (offense, 2 days) and **Insure** (defense/hedge, 1 day) spend streak days directly.
 - **Attack surface**: High-scoring and long-streak players earn big daily totals, making them lucrative jinx targets (since streak bonuses ARE jinx-eligible, while rest bonuses are immune).
 - **Rest gives control**: Players can freeze their streak to avoid a reset on days they don't know the answer, trading today's score for a rank-scaled, jinx-immune multiplier on their next solve.
@@ -340,8 +340,8 @@ Because `jinx` and `insure` streak costs are persisted to the DB at live time, t
 
 | Key | Default | Effect |
 |---|---|---|
-| `JBOT_BONUS_STREAK_PER_DAY` | `5` | Points earned per streak day (starting at day 2) |
-| `JBOT_BONUS_STREAK_CAP` | `999` | Maximum daily streak bonus (effectively uncapped) |
+| `JBOT_STREAK_MAX_BONUS` | `50` | Asymptotic maximum daily streak bonus (starting at day 2) |
+| `JBOT_STREAK_DECAY_K` | `0.12` | Exponential growth rate toward `JBOT_STREAK_MAX_BONUS` |
 | `JBOT_REST_MULTIPLIER` | `0.1` | Multiplier a rest adds for the 1st-ranked player (applied on the next correct answer) |
 | `JBOT_REST_MULTIPLIER_BOTTOM` | `0.5` | Multiplier a rest adds for the last-ranked player; falls back to `JBOT_REST_MULTIPLIER` (no scaling) if unset |
 | `JBOT_JINX_SHARE_RATIO` | `0.25` | Fraction of target's non-rest earned points siphoned by jinx |

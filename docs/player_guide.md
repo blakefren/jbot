@@ -42,11 +42,11 @@ Bonus              Pts      Condition
 🥇 First correct   +10      First player correct today
 🥈 Second correct   +5
 🥉 Third correct    +1
-🔥 Streak        +5/day     +5 per streak day (starting at a 2-day streak), no daily cap
+🔥 Streak      up to +50    Soft-capped daily bonus starting at a 2-day streak (+6 at 2d, +19 at 5d, +39 at 14d)
 💡 Crowd Wisdom  +0–100%*   End-of-day multiplier on your daily points for niche solves
 ```
 
-A perfect round — first try, before the hint, first correct, with a 5-day streak — adds **+65** on top of the base, and long streaks keep growing it.
+A perfect round — first try, before the hint, first correct, with a 5-day streak — adds **+59** on top of the base, and longer streaks keep growing with diminishing returns toward +50.
 
 - Crowd Wisdom only applies when not everyone solves (at least one wrong/rest), starts at +100% for a sole solver, and decays as more players solve.
 
@@ -54,7 +54,7 @@ A perfect round — first try, before the hint, first correct, with a 5-day stre
 
 ## 🔥 Streaks
 
-Answering correctly every day builds a streak. **Miss a day and your streak resets to 0.** Your streak adds +5 pts per day with no cap, so a long streak becomes one of your biggest daily bonuses.
+Answering correctly every day builds a streak. **Miss a day and your streak resets to 0.** Your streak bonus grows each day with diminishing returns (approaching +50 pts/day), so a long streak is one of your biggest daily bonuses without letting early leaders run away out of reach.
 
 > Streaks are tracked separately from score — even a late, no-bonus correct answer keeps your streak alive. If you don't know the answer, `/power rest` freezes your streak instead of losing it.
 

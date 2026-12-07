@@ -45,8 +45,8 @@ class TestRetaliationBlocking(unittest.TestCase):
             "JBOT_BONUS_TRY_CSV": "20,10,5",
             "JBOT_BONUS_FASTEST_CSV": "15,10,5",
             "JBOT_BONUS_BEFORE_HINT": "10",
-            "JBOT_BONUS_STREAK_PER_DAY": "5",
-            "JBOT_BONUS_STREAK_CAP": "100",
+            "JBOT_STREAK_MAX_BONUS": "50",
+            "JBOT_STREAK_DECAY_K": "0.12",
             "JBOT_CROWD_WISDOM_DECAY_K": "1.15",
         }.get(key, default)
 

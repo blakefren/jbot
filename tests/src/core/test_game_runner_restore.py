@@ -82,9 +82,9 @@ class TestGameRunnerRestore(unittest.TestCase):
         p1_state = daily_state["p1"]
         self.assertTrue(p1_state.is_correct)
         self.assertEqual(p1_state.guesses_count, 1)
-        # 100 base + 20 first try + 10 before hint + 10 fastest + 20 streak (snapshot
-        # streak 3 -> 4 days * 5); the drifted streak of 0 would give 145.
-        self.assertEqual(p1_state.score_earned, 160)
+        # 100 base + 20 first try + 10 before hint + 10 fastest + 15 streak (snapshot
+        # streak 3 -> 4 days); the drifted streak of 0 would give 140.
+        self.assertEqual(p1_state.score_earned, 155)
 
     def test_restore_game_state_falls_back_to_all_players_when_no_snapshot(self):
         """When no snapshot exists, restore_game_state falls back to current players."""
@@ -97,8 +97,8 @@ class TestGameRunnerRestore(unittest.TestCase):
             self.game_runner.restore_game_state()
 
         p1_state = self.game_runner.managers["powerup"].daily_state["p1"]
-        # 140 + streak bonus capped at 25 (current streak 5 -> 6 days)
-        self.assertEqual(p1_state.score_earned, 165)
+        # 140 + soft-capped streak bonus of 23 (current streak 5 -> 6 days)
+        self.assertEqual(p1_state.score_earned, 163)
 
     def test_restore_game_state_without_daily_question_is_noop(self):
         self.game_runner.daily_question_id = None

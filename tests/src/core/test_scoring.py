@@ -15,10 +15,10 @@ class TestScoreCalculator(unittest.TestCase):
                 return "10,5,5"
             if key == "JBOT_BONUS_BEFORE_HINT":
                 return 10
-            if key == "JBOT_BONUS_STREAK_PER_DAY":
-                return 5
-            if key == "JBOT_BONUS_STREAK_CAP":
-                return 25
+            if key == "JBOT_STREAK_MAX_BONUS":
+                return "50"
+            if key == "JBOT_STREAK_DECAY_K":
+                return "0.12"
             if key == "JBOT_CROWD_WISDOM_DECAY_K":
                 return "1.15"
 
@@ -129,7 +129,7 @@ class TestScoreCalculator(unittest.TestCase):
         self.assertEqual(points, 100)
         self.assertNotIn("streak", bonuses)
 
-        # Streak 2: 10 points
+        # Streak 2: round(50 * (1 - exp(-0.12 * 1))) = 6 points
         points, bonuses, msgs = self.calculator.calculate_points(
             question_value=100,
             guesses_count=4,
@@ -137,40 +137,79 @@ class TestScoreCalculator(unittest.TestCase):
             answer_rank=0,
             streak_length=2,
         )
-        self.assertEqual(points, 110)  # 100 + 2*5
-        self.assertEqual(bonuses["streak"], 10)
+        self.assertEqual(points, 106)
+        self.assertEqual(bonuses["streak"], 6)
         self.assertTrue(any("streak" in m for m in msgs))
 
-        # Streak Cap (e.g. 10 * 5 = 50 > 25 cap)
-        points, bonuses, msgs = self.calculator.calculate_points(
+        # Streak 5: round(50 * (1 - exp(-0.12 * 4))) = 19 points
+        points, bonuses, _ = self.calculator.calculate_points(
             question_value=100,
             guesses_count=4,
             is_before_hint=False,
             answer_rank=0,
-            streak_length=10,
+            streak_length=5,
         )
-        self.assertEqual(points, 125)  # 100 + 25
-        self.assertEqual(bonuses["streak"], 25)
+        self.assertEqual(points, 119)
+        self.assertEqual(bonuses["streak"], 19)
 
-    def test_streak_bonus_uncapped_with_high_cap(self):
-        """A very high JBOT_BONUS_STREAK_CAP leaves streak bonuses effectively uncapped."""
+        # Streak 14: round(50 * (1 - exp(-0.12 * 13))) = 39 points
+        points, bonuses, _ = self.calculator.calculate_points(
+            question_value=100,
+            guesses_count=4,
+            is_before_hint=False,
+            answer_rank=0,
+            streak_length=14,
+        )
+        self.assertEqual(points, 139)
+        self.assertEqual(bonuses["streak"], 39)
+
+    def test_streak_bonus_approaches_asymptotic_max_with_diminishing_returns(self):
+        """Long streaks grow monotonically with diminishing returns up to JBOT_STREAK_MAX_BONUS."""
+        b7 = self.calculator.get_streak_bonus(7)
+        b14 = self.calculator.get_streak_bonus(14)
+        b28 = self.calculator.get_streak_bonus(28)
+        b100 = self.calculator.get_streak_bonus(100)
+
+        self.assertEqual((b7, b14, b28, b100), (26, 39, 48, 50))
+        # Diminishing marginal gains across equal 7-day intervals
+        self.assertGreater(b14 - b7, b28 - b14)
+
+    def test_streak_bonus_config_fallbacks_and_zero_max(self):
+        """Invalid or out-of-range streak config values fall back safely; max=0 disables bonus."""
         original = self.config.get.side_effect
 
-        def high_cap(key, default=None):
-            return 999 if key == "JBOT_BONUS_STREAK_CAP" else original(key, default)
-
-        self.config.get.side_effect = high_cap
-        calculator = ScoreCalculator(self.config)
-
-        points, bonuses, _ = calculator.calculate_points(
-            question_value=100,
-            guesses_count=4,
-            is_before_hint=False,
-            answer_rank=0,
-            streak_length=30,
+        # Zero max bonus disables streak points
+        self.config.get.side_effect = lambda key, default=None: (
+            "0" if key == "JBOT_STREAK_MAX_BONUS" else original(key, default)
         )
-        self.assertEqual(bonuses["streak"], 150)
-        self.assertEqual(points, 250)
+        zero_calc = ScoreCalculator(self.config)
+        self.assertEqual(zero_calc.get_streak_bonus(10), 0)
+
+        # Negative values fall back to defaults (50, 0.12)
+        def negative_vals(key, default=None):
+            if key == "JBOT_STREAK_MAX_BONUS":
+                return "-10"
+            if key == "JBOT_STREAK_DECAY_K":
+                return "-0.5"
+            return original(key, default)
+
+        self.config.get.side_effect = negative_vals
+        neg_calc = ScoreCalculator(self.config)
+        self.assertEqual(neg_calc.streak_max_bonus, 50)
+        self.assertEqual(neg_calc.streak_decay_k, 0.12)
+
+        # Non-numeric values fall back to defaults (50, 0.12)
+        def invalid_vals(key, default=None):
+            if key == "JBOT_STREAK_MAX_BONUS":
+                return "not-an-int"
+            if key == "JBOT_STREAK_DECAY_K":
+                return "not-a-float"
+            return original(key, default)
+
+        self.config.get.side_effect = invalid_vals
+        bad_calc = ScoreCalculator(self.config)
+        self.assertEqual(bad_calc.streak_max_bonus, 50)
+        self.assertEqual(bad_calc.streak_decay_k, 0.12)
 
     def test_all_bonuses(self):
         points, bonuses, _ = self.calculator.calculate_points(
@@ -180,8 +219,8 @@ class TestScoreCalculator(unittest.TestCase):
             answer_rank=1,
             streak_length=3,
         )
-        # 100 + 20 (Try 1) + 10 (Hint) + 10 (Fastest 1) + 15 (Streak 3*5) = 155
-        self.assertEqual(points, 155)
+        # 100 + 20 (Try 1) + 10 (Hint) + 10 (Fastest 1) + 11 (Streak 3 -> round(50*(1-exp(-0.24)))) = 151
+        self.assertEqual(points, 151)
         # Expected keys: try_1, first_try, before_hint, fastest_1, fastest, streak
         self.assertEqual(len(bonuses), 6)
 

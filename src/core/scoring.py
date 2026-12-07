@@ -15,6 +15,8 @@ class ScoreCalculator:
     KEY_STREAK = "streak"
     KEY_REST = "rest"
     KEY_CROWD_WISDOM = "crowd_wisdom"
+    DEFAULT_STREAK_MAX_BONUS = 50
+    DEFAULT_STREAK_DECAY_K = 0.12
     DEFAULT_CROWD_WISDOM_DECAY_K = 1.15
 
     def __init__(self, config: ConfigReader = None):
@@ -28,8 +30,30 @@ class ScoreCalculator:
 
         self.bonus_before_hint = int(self.config.get("JBOT_BONUS_BEFORE_HINT"))
 
-        self.streak_per_day = int(self.config.get("JBOT_BONUS_STREAK_PER_DAY"))
-        self.streak_cap = int(self.config.get("JBOT_BONUS_STREAK_CAP"))
+        streak_max_raw = self.config.get(
+            "JBOT_STREAK_MAX_BONUS", str(self.DEFAULT_STREAK_MAX_BONUS)
+        )
+        try:
+            streak_max = int(streak_max_raw)
+            if streak_max >= 0:
+                self.streak_max_bonus = streak_max
+            else:
+                self.streak_max_bonus = self.DEFAULT_STREAK_MAX_BONUS
+        except (TypeError, ValueError):
+            self.streak_max_bonus = self.DEFAULT_STREAK_MAX_BONUS
+
+        streak_decay_raw = self.config.get(
+            "JBOT_STREAK_DECAY_K", str(self.DEFAULT_STREAK_DECAY_K)
+        )
+        try:
+            streak_decay_k = float(streak_decay_raw)
+            if streak_decay_k > 0:
+                self.streak_decay_k = streak_decay_k
+            else:
+                self.streak_decay_k = self.DEFAULT_STREAK_DECAY_K
+        except (TypeError, ValueError):
+            self.streak_decay_k = self.DEFAULT_STREAK_DECAY_K
+
         decay_raw = self.config.get(
             "JBOT_CROWD_WISDOM_DECAY_K", str(self.DEFAULT_CROWD_WISDOM_DECAY_K)
         )
@@ -158,12 +182,15 @@ class ScoreCalculator:
 
     def get_streak_bonus(self, streak_length: int) -> int:
         """
-        Returns the streak bonus for a given streak length.
+        Returns the exponentially soft-capped streak bonus for a given streak length.
         Extracted from calculate_points for use in post-answer recalculations.
         """
-        if streak_length < 2:
+        if streak_length < 2 or self.streak_max_bonus <= 0:
             return 0
-        return min(streak_length * self.streak_per_day, self.streak_cap)
+        return round(
+            self.streak_max_bonus
+            * (1.0 - math.exp(-self.streak_decay_k * (streak_length - 1)))
+        )
 
     def get_crowd_wisdom_multiplier(
         self, correct_solvers: int, active_participants: int

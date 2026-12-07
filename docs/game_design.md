@@ -90,7 +90,7 @@ Players can use power-ups overnight to preload them for the next day's question.
 
 Scores are built from a base question value plus bonuses. Harder questions are worth more base points. Bonuses stack and reward different kinds of skill and consistency: answering on fewer tries, answering before the hint is revealed, being among the first players to answer correctly that day, and maintaining an answer streak. A skilled, consistent player can earn all of them on a good day.
 
-The streak bonus is the dominant long-term scoring driver. It scales uncapped (`+5/day`) with the player's consecutive-day streak and is earned on every correct answer once a streak is established. A streak of 0 or 1 earns no streak bonus; the bonus kicks in at 2+ consecutive days.
+The streak bonus is the dominant long-term scoring driver. It scales with diminishing returns (exponentially approaching `JBOT_STREAK_MAX_BONUS`, default `+50/day`) with the player's consecutive-day streak and is earned on every correct answer once a streak is established. A streak of 0 or 1 earns no streak bonus; the bonus kicks in at 2+ consecutive days.
 
 ---
 
@@ -100,7 +100,7 @@ A streak counts consecutive days with at least one correct answer. Missing a day
 
 Streaks play multiple roles simultaneously:
 
-- **Scoring multiplier**: The uncapped streak bonus adds points every day.
+- **Scoring multiplier**: The soft-capped streak bonus adds points every day while naturally rubber-banding runaway leaders.
 - **Power-up currency**: Jinx (2 days) and Insure (1 day) spend streak days directly.
 - **Attack surface**: High-scoring and long-streak players earn larger daily totals, making them lucrative jinx targets (25% siphon of non-rest earned score).
 - **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, jinx-immune multiplier on their next solve.

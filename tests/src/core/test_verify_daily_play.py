@@ -96,8 +96,8 @@ class TestVerifyDailyPlay(unittest.TestCase):
         """When DB state matches simulator prediction, returns empty list."""
         # P1 had score=100 and streak=2 before today.
         # Today they answer correctly on first try → score_earned = 100+20+10+10 + streak bonus
-        # streak_length = 3, streak_bonus = 3*5 = 15
-        # total = 155; final_score = 255; final_streak = 3
+        # streak_length = 3, streak_bonus = 11
+        # total = 151; final_score = 251; final_streak = 3
         self._add_player("p1", 100, 2, name="Alice")
         question_id = self._start_day()
         # Only accepted through the stored alternative answer, so a match proves
@@ -105,7 +105,7 @@ class TestVerifyDailyPlay(unittest.TestCase):
         _, question_db_id = self.data_manager.get_daily_question_by_id(question_id)
         self.data_manager.add_alternative_answer(question_db_id, "quatre", "admin")
         self._guess("p1", "quatre")
-        self._set_db_state("p1", 255, 3)
+        self._set_db_state("p1", 251, 3)
 
         result = self.game_runner.verify_daily_play(question_id)
         self.assertEqual(result, [])

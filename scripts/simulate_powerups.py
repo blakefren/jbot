@@ -281,9 +281,9 @@ class AdaptiveStrategy(ProceduralStrategy):
         gain = P(I solve) * [P(attacked) * mitigation_saved + (1 - P(attacked)) * unattacked_bonus]
         cost = future streak bonus points sacrificed by paying the insure streak cost
 
-    The streak cost is a permanent offset: every future correct answer earns
-    `cost_days * per_day` fewer streak points until the cap makes it irrelevant, so
-    the cost is summed over the days left. Solve rates and attack rates come from
+    The streak cost is a persistent offset along the soft-capped streak curve:
+    every future correct answer earns fewer streak points at the reduced streak,
+    so the cost is summed over the days left. Solve rates and attack rates come from
     the sim's history (with attack rates blended toward the recent global jinx rate).
     Other bonuses (try, fastest) are ignored on both sides.
 

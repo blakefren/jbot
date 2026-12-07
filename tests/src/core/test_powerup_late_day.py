@@ -272,15 +272,15 @@ class TestSimulatorJinxLate(unittest.TestCase):
         sim = self._make_simulator(initial_states, events)
         results = sim.run()
 
-        # T streak=5 → streak_length=6 → bonus=25. Streak is NOT stripped by new jinx.
+        # T streak=5 → streak_length=6 → bonus=23. Streak is NOT stripped by new jinx.
         self.assertIn("streak", sim.daily_state["T"].bonuses)
         # A already answered → transfer fires when T answers
-        # T scored: base=100, try1=20, before_hint=10, fastest_2=5, streak=25 → 160
-        # A: base=100, try1=20, before_hint=10, fastest_1=10, streak(3)=15 → 155
-        # jinx_late pays 2 streak days (3 -> 1): streak bonus 15 -> 0 → A = 140
-        # Transfer = 25% of 160 = 40 → A = 180, T = 120
-        self.assertEqual(results["A"]["score_earned"], 180)
-        self.assertEqual(results["T"]["score_earned"], 120)
+        # T scored: base=100, try1=20, before_hint=10, fastest_2=5, streak=23 → 158
+        # A: base=100, try1=20, before_hint=10, fastest_1=10, streak(3)=11 → 151
+        # jinx_late pays 2 streak days (3 -> 1): streak bonus 11 -> 0 → A = 140
+        # Transfer = 25% of 158 = 39 → A = 179, T = 119
+        self.assertEqual(results["A"]["score_earned"], 179)
+        self.assertEqual(results["T"]["score_earned"], 119)
 
     def test_jinx_late_retro_transfers_share_to_attacker(self):
         """jinx_late with target already answered transfers share of total points."""
@@ -312,13 +312,13 @@ class TestSimulatorJinxLate(unittest.TestCase):
         sim = self._make_simulator(initial_states, events)
         results = sim.run()
 
-        # T streak=6 → streak_length=7 → bonus = min(35, 25) = 25
-        # T scored: base=100, try1=20, before_hint=10, fastest_1=10, streak=25 → 165
-        # A: base=100, try1=20, before_hint=10, fastest_2=5, streak(3)=15 → 150
-        # jinx_late pays 2 streak days (3 -> 1): streak bonus 15 -> 0 → A = 135
-        # Retro: 25% of 165 = 41 transferred → A = 176, T = 124
+        # T streak=6 → streak_length=7 → bonus = 26
+        # T scored: base=100, try1=20, before_hint=10, fastest_1=10, streak=26 → 166
+        # A: base=100, try1=20, before_hint=10, fastest_2=5, streak(3)=11 → 146
+        # jinx_late pays 2 streak days (3 -> 1): streak bonus 11 -> 0 → A = 135
+        # Retro: 25% of 166 = 41 transferred → A = 176, T = 125
         self.assertEqual(results["A"]["score_earned"], 176)
-        self.assertEqual(results["T"]["score_earned"], 124)
+        self.assertEqual(results["T"]["score_earned"], 125)
 
 
 if __name__ == "__main__":

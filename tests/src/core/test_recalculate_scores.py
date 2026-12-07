@@ -181,10 +181,10 @@ class TestRecalculateScores(unittest.TestCase):
         detail = result["details"][0]
         self.assertEqual(detail["score_before"], 1000)
         self.assertEqual(detail["score_after"], 1000 + result["total_refunded"])
-        # Streak bonus is capped at 25, so the earned total is 100+20+10+10+25.
-        self.assertEqual(result["total_refunded"], 165)
+        # Streak 10 -> 11 earns soft-capped bonus 35, so earned total is 100+20+10+10+35.
+        self.assertEqual(result["total_refunded"], 175)
         # The correction is applied on top of the current score.
-        self.assertEqual(self._player("p1").score, 1234 + 165)
+        self.assertEqual(self._player("p1").score, 1234 + 175)
 
     def test_recalculate_scores_falls_back_to_current_players_without_snapshot(self):
         self._start_day()  # no players yet, so nothing is snapshotted

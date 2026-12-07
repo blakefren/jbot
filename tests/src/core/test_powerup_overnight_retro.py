@@ -308,10 +308,10 @@ class TestSimulatorRetroactiveJinx(unittest.TestCase):
         attacker_state = sim.daily_state["A"]
         target_state = sim.daily_state["T"]
 
-        # T: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=25 = 165
-        # Transfer: 25% of 165 = 41
-        self.assertEqual(attacker_state.score_earned, 41)
-        self.assertEqual(target_state.score_earned, 124)
+        # T: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=23 = 163
+        # Transfer: 25% of 163 = 40
+        self.assertEqual(attacker_state.score_earned, 40)
+        self.assertEqual(target_state.score_earned, 123)
         # Streak bonus stays with target (new jinx doesn't strip it)
         self.assertIn("streak", target_state.bonuses)
         # The jinx link stays on the attacker as the "used jinx today" marker

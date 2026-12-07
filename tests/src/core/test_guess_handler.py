@@ -265,9 +265,9 @@ class TestGuessHandler(unittest.TestCase):
         self.assertEqual(player.answer_streak, 6)
         self.assertEqual(player.lifetime_best_streak, 6)
         # Bonus should be based on new streak (6)
-        # 100 (base) + 20 (first try) + 25 (streak: min(6 * 5, 25)) = 145
-        self.assertEqual(points, 145)
-        self.assertEqual(player.score, 145)
+        # 100 (base) + 20 (first try) + 23 (streak 6) = 143
+        self.assertEqual(points, 143)
+        self.assertEqual(player.score, 143)
         self.assertTrue(any("6-day streak!" in msg for msg in bonuses))
 
     def test_handle_guess_streak_no_double_increment(self):
@@ -296,9 +296,9 @@ class TestGuessHandler(unittest.TestCase):
         player = self.player_manager.get_player("1")
         self.assertEqual(player.answer_streak, 6)
         # Bonus should still be awarded based on current streak (6)
-        # 100 (base) + 20 (first try) + 25 (streak: min(6 * 5, 25)) = 145
-        self.assertEqual(points, 145)
-        self.assertEqual(player.score, 145)
+        # 100 (base) + 20 (first try) + 23 (streak 6) = 143
+        self.assertEqual(points, 143)
+        self.assertEqual(player.score, 143)
         self.assertTrue(any("6-day streak!" in msg for msg in bonuses))
 
     def test_handle_guess_before_hint_bonus(self):

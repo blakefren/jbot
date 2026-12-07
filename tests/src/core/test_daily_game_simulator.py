@@ -21,8 +21,8 @@ class TestDailyGameSimulator(unittest.TestCase):
                 "JBOT_BONUS_TRY_CSV": "20,10,5",
                 "JBOT_BONUS_FASTEST_CSV": "10,5,5",
                 "JBOT_BONUS_BEFORE_HINT": 10,
-                "JBOT_BONUS_STREAK_PER_DAY": 5,
-                "JBOT_BONUS_STREAK_CAP": 25,
+                "JBOT_STREAK_MAX_BONUS": 50,
+                "JBOT_STREAK_DECAY_K": 0.12,
                 "JBOT_EMOJI_FIRST_TRY": "🎯",
                 "JBOT_EMOJI_BEFORE_HINT": "🧠",
                 "JBOT_EMOJI_FASTEST": "🥇",
@@ -71,14 +71,14 @@ class TestDailyGameSimulator(unittest.TestCase):
         # First Try: 20
         # Before Hint: 10
         # Fastest: 10 (First correct)
-        # Streak: 3 * 5 = 15 (Initial 2 + 1 = 3)
+        # Streak: round(50 * (1 - exp(-0.12 * 2))) = 11 (Initial 2 + 1 = 3)
         # Crowd Wisdom (x=1 correct solver out of N=2 active participants): multiplier is 1.0,
-        # so +100% of earned points = +155
-        # Total: 310
-        self.assertEqual(results["p1"]["score_earned"], 310)
-        self.assertEqual(results["p1"]["bonuses"]["crowd_wisdom"], 155)
+        # so +100% of earned points = +151
+        # Total: 302
+        self.assertEqual(results["p1"]["score_earned"], 302)
+        self.assertEqual(results["p1"]["bonuses"]["crowd_wisdom"], 151)
         self.assertEqual(results["p1"]["streak_delta"], 1)
-        self.assertEqual(results["p1"]["final_score"], 410)
+        self.assertEqual(results["p1"]["final_score"], 402)
         self.assertEqual(results["p1"]["final_streak"], 3)
 
         # P2: Incorrect. 0 points.
@@ -226,17 +226,17 @@ class TestDailyGameSimulator(unittest.TestCase):
         )
         results = simulator.run()
 
-        # P3: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=25 → 165
-        # Jinx transfer = 25% of 165 = 41 → p3 loses 41 → 124
+        # P3: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=23 → 163
+        # Jinx transfer = 25% of 163 = 40 → p3 loses 40 → 123
         # Streak bonus is NOT stripped by new jinx
         self.assertIn("streak", results["p3"]["bonuses"])
-        self.assertEqual(results["p3"]["score_earned"], 124)
+        self.assertEqual(results["p3"]["score_earned"], 123)
 
         # P1: base=100, try_1=20, fastest_2=5, no before_hint (after hint) → 125
         # The jinx cost 2 streak days (2 -> 0), so there is no streak bonus
-        # Plus jinx transfer: +41 → 166
+        # Plus jinx transfer: +40 → 165
         self.assertNotIn("streak", results["p1"]["bonuses"])
-        self.assertEqual(results["p1"]["score_earned"], 166)
+        self.assertEqual(results["p1"]["score_earned"], 165)
 
     def test_jinx_whiff_refunds_one_streak_day_at_end_of_day(self):
         events = [
