@@ -333,3 +333,18 @@ JBOT_EMOJI_SUPERBOOST="🌟"
 4. **Phase 3 (`mario-kart-powerups`) — Discord `❓ Power-ups` HUD, Docs & Principles**:
    - Build `PowerUpHubView` + target/confirm sub-views in `src/cogs/quick_actions.py`, strip `EveningActionView` down to `⚙️ Admin`, and update `/power` commands in `src/cogs/power.py`.
    - Update `docs/game_design.md` ("Core Game vs. Action Economy" principles), `docs/powerup_mechanics.md`, and `docs/player_guide.md`.
+
+### Codebase Traps & Implementation Notes
+
+1. **Pre-commit gate across the Phase 1 / Phase 2 boundary**:
+   - `.githooks/pre-commit` runs `python scripts/check.py` (full test suite + `90%` branch-coverage floor) on every commit.
+   - In **Phase 1**, add the new Mystery Box fields and reducer transitions **alongside** legacy `is_insured` / `jinxed_by` / `jinx_target` (and keep `JBOT_JINX_*` / `JBOT_INSURE_*` in `.env.template`) so `PowerUpManager` and `tests/src/core/test_powerup*.py` continue passing on the Phase 1 commit. Delete the legacy `jinx`/`insure`/preload/retaliation code and old config keys together in **Phase 2**.
+2. **`ConfigReader.validate_config()` & test config factories**:
+   - `ConfigReader()` validates at startup that every key in `.env.template` exists in `os.environ` (loaded from local gitignored `.env`). Whenever adding keys to `.env.template`, also sync default values into local `.env` and update `make_config()` in `tests/src/core/_powerup_helpers.py` (plus standalone `ConfigReader` mocks in `tests/src/core/`) so tests constructing `GameRunner` don't raise `MissingConfigurationError`.
+3. **Crowd Wisdom base change (`ordinary_points` vs. `score_earned`)**:
+   - Updating `DailyGameReducer.reduce_end_of_day()` so Crowd Wisdom multiplies `state.ordinary_points` instead of net `state.score_earned` will intentionally change expected totals in existing simulator, runner, and parity tests that combine Crowd Wisdom with `Rest` or steals. Update those test expectations to match the additive `ordinary_points` formula.
+4. **Two-step live `8:00 PM` evening lifecycle (`discord.py` / `game_runner.py`)**:
+   - `evening_message_task` runs `apply_crowd_wisdom_bonus()` **before** `RolesGameMode` and the evening leaderboard message, then runs `end_daily_game()` **after** posting the message, followed by `verify_daily_play()`.
+   - Credit unattacked `🛡️ Shield` `+10` payouts during `apply_crowd_wisdom_bonus()` (replacing `insure_bonuses`, so evening roles and the `8:00 PM` leaderboard include those `+10` pts), and run the 3-step `item_bank` clear/slide/roll during `end_daily_game()` (guarded idempotently by `item_grant:<item>` rows in `powerup_usage`, which `DailyGameSimulator.handle_powerup()` skips alongside `rest_wakeup`, `crowd_wisdom`, and `shield_bonus`).
+5. **Read `scripts/simulate_powerups.py` fresh (`ffc83a7`)**:
+   - Commit `ffc83a7` recently updated `scripts/simulate_powerups.py` and `scripts/simulate_powerups_viz.ipynb` (`Perfect` player benchmark and EV breakdowns); inspect the current file structure before designing the Phase 1 Mystery Box strategies.
