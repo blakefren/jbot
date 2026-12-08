@@ -349,3 +349,14 @@ JBOT_EMOJI_SUPERBOOST="🌟"
    - Credit unattacked `🛡️ Shield` `+10` payouts during `apply_crowd_wisdom_bonus()` (replacing `insure_bonuses`, so evening roles and the `8:00 PM` leaderboard include those `+10` pts), and run the 3-step `item_bank` clear/slide/roll during `end_daily_game()` (guarded idempotently by `item_grant:<item>` rows in `powerup_usage`, which `DailyGameSimulator.handle_powerup()` skips alongside `rest_wakeup`, `crowd_wisdom`, and `shield_bonus`).
 5. **Read `scripts/simulate_powerups.py` fresh (`ffc83a7`)**:
    - Commit `ffc83a7` recently updated `scripts/simulate_powerups.py` and `scripts/simulate_powerups_viz.ipynb` (`Perfect` player benchmark and EV breakdowns); inspect the current file structure before designing the Phase 1 Mystery Box strategies.
+
+### Future work items
+
+Additional powerup ideas inspired by MK8, to evaluate/rename later:
+
+- obscure (squid ink): hide other player's guesses, powerups, or the question (if possible)
+- bomb (bob-omb): steal a few points from several players (at random, or around the player) at the same time
+- snatch (piranha plant): steal points from players directly ahead and behind you
+- loot (ghost): steal item (FIFO) from a random player, also untargetable for the day
+- landmine (banana): poison an incorrect guess so that players who guess it lose N points
+- shock (lightning): steal a small number of points from every other player
