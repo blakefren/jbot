@@ -121,9 +121,8 @@ class GameRunner:
 
         When force_new=True (skip scenario) and a question is already active,
         rolls back all DB-persisted state (scores, streaks, season stats,
-        pending_rest_multiplier) to the snapshot taken at the start of that
-        question, then re-queues any hydrated overnight preloads so they
-        transfer to the replacement question.
+        pending_rest_multiplier, item_bank) to the snapshot taken at the start
+        of that question.
 
         When only_if_unsolved=True (auto-skip scenario), aborts without modifying
         state if a correct guess exists for the current question either before
@@ -219,9 +218,6 @@ class GameRunner:
                     for manager in self.managers.values():
                         if hasattr(manager, "reset_daily_state"):
                             manager.reset_daily_state()
-                    powerup_manager = self.managers.get("powerup")
-                    if powerup_manager:
-                        powerup_manager.hydrate_pending_powerups(new_daily_question_id)
             except _QuestionSetupAborted:
                 for manager, state_snapshot in manager_snapshots:
                     manager.restore_transaction_state(state_snapshot)
@@ -386,9 +382,6 @@ class GameRunner:
                 f"Daily question already set with ID: {self.daily_question_id}"
             )
             try:
-                powerup_manager = self.managers.get("powerup")
-                if powerup_manager:
-                    powerup_manager.hydrate_pending_powerups(self.daily_question_id)
                 self.restore_game_state()
                 logging.info(f"Game state restored")
             except Exception as e:
@@ -433,8 +426,13 @@ class GameRunner:
                             if previous_question_id is not None
                             else set()
                         )
-                        already_awarded_insure_ids = (
-                            self.data_manager.get_insure_bonus_awarded_user_ids(
+                        already_awarded_shield_ids = (
+                            self.data_manager.get_shield_bonus_awarded_user_ids(
+                                self.daily_question_id
+                            )
+                        )
+                        already_awarded_freebie_ids = (
+                            self.data_manager.get_freebie_bonus_awarded_user_ids(
                                 self.daily_question_id
                             )
                         )
@@ -442,21 +440,24 @@ class GameRunner:
                             initial_players,
                             prev_streak_keepers=previous_keepers,
                             apply_crowd_wisdom=False,
-                            already_awarded_insure=already_awarded_insure_ids,
+                            already_awarded_shield=already_awarded_shield_ids,
+                            already_awarded_freebie=already_awarded_freebie_ids,
                         )
                         for user_id in transition.streak_resets:
                             self.player_manager.reset_streak(user_id)
-                        for user_id, refund in transition.jinx_refunds.items():
-                            attacker = self.player_manager.get_player(user_id)
-                            if attacker:
-                                self.player_manager.set_streak(
-                                    user_id, attacker.answer_streak + refund
-                                )
-                        for user_id, bonus in transition.insure_bonuses.items():
+                        for user_id, bonus in transition.shield_bonuses.items():
                             self.player_manager.update_score(user_id, bonus)
                             self.data_manager.log_powerup_usage(
-                                user_id, "insure_bonus", None, self.daily_question_id
+                                user_id, "shield_bonus", None, self.daily_question_id
                             )
+                        for user_id, bonus in transition.freebie_bonuses.items():
+                            self.player_manager.update_score(user_id, bonus)
+                            self.data_manager.log_powerup_usage(
+                                user_id, "freebie_bonus", None, self.daily_question_id
+                            )
+                        powerup_manager.settle_mystery_boxes(
+                            transition.streak_resets, self.daily_question_id
+                        )
                     self.data_manager.clear_stale_rest_multipliers(
                         self.daily_question_id
                     )
@@ -712,42 +713,55 @@ class GameRunner:
         # Powerup badges (shown regardless of show_daily_bonuses, but only rendered
         # when show_daily_bonuses=True — see leaderboard caller)
         if daily_question_id:
-            emoji_jinxed = self.config.get("JBOT_EMOJI_JINXED")
-            emoji_jinx_whiff = self.config.get("JBOT_EMOJI_JINX_WHIFF", "💨")
-            emoji_rest = self.config.get("JBOT_EMOJI_REST")
-            emoji_insured = self.config.get("JBOT_EMOJI_INSURED", "🛡️")
-            emoji_insure_payout = self.config.get("JBOT_EMOJI_INSURE_PAYOUT", "💰")
+            emoji_rest = self.config.get("JBOT_EMOJI_REST", "😴")
+            emoji_freebie = self.config.get("JBOT_EMOJI_FREEBIE", "🪙")
+            emoji_shield = self.config.get("JBOT_EMOJI_SHIELD", "🛡️")
+            emoji_shield_payout = self.config.get("JBOT_EMOJI_SHIELD_PAYOUT", "💰")
+            emoji_whiff = self.config.get("JBOT_EMOJI_WHIFF", "💨")
+            emoji_boost = self.config.get("JBOT_EMOJI_BOOST", "🚀")
+            emoji_superboost = self.config.get("JBOT_EMOJI_SUPERBOOST", "🌟")
+            attack_emojis = {
+                "pickpocket": self.config.get("JBOT_EMOJI_PICKPOCKET", "🎲"),
+                "steal": self.config.get("JBOT_EMOJI_STEAL", "🥷"),
+                "heist": self.config.get("JBOT_EMOJI_HEIST", "👑"),
+            }
 
             powerups = self.data_manager.get_powerup_usages_for_question(
                 daily_question_id
             )
-            insure_payout_users = {
-                p["user_id"] for p in powerups if p["powerup_type"] == "insure_bonus"
+            shield_payout_users = {
+                p["user_id"] for p in powerups if p["powerup_type"] == "shield_bonus"
             }
             for p in powerups:
                 p_type = p["powerup_type"]
                 user_id = p["user_id"]
                 target_id = p["target_user_id"]
 
-                # "jinx_late" retained for historical leaderboard badge rendering
-                if p_type in ("jinx", "jinx_late", "jinx_preload"):
+                if p_type in attack_emojis:
+                    attack_emoji = attack_emojis[p_type]
                     if show_daily_bonuses:
                         if target_id and target_id in players_answered_correctly_today:
-                            result[user_id].append(emoji_jinxed)
-                            result[target_id].append(emoji_jinxed)
+                            result[user_id].append(attack_emoji)
+                            result[target_id].append(attack_emoji)
                         else:
-                            result[user_id].append(emoji_jinx_whiff)
+                            result[user_id].append(emoji_whiff)
                     else:
-                        result[user_id].append(emoji_jinxed)
+                        result[user_id].append(attack_emoji)
                         if target_id:
-                            result[target_id].append(emoji_jinxed)
+                            result[target_id].append(attack_emoji)
                 elif p_type == "rest":
                     result[user_id].append(emoji_rest)
-                elif p_type in ("insure", "insure_preload"):
-                    if show_daily_bonuses and user_id in insure_payout_users:
-                        result[user_id].append(emoji_insure_payout)
+                elif p_type == "freebie":
+                    result[user_id].append(emoji_freebie)
+                elif p_type == "boost":
+                    result[user_id].append(emoji_boost)
+                elif p_type == "superboost":
+                    result[user_id].append(emoji_superboost)
+                elif p_type == "shield":
+                    if show_daily_bonuses and user_id in shield_payout_users:
+                        result[user_id].append(emoji_shield_payout)
                     else:
-                        result[user_id].append(emoji_insured)
+                        result[user_id].append(emoji_shield)
 
         return dict(result)
 
@@ -1111,8 +1125,13 @@ class GameRunner:
                         self.daily_question_id
                     )
                 )
-                already_awarded_insure_ids = (
-                    self.data_manager.get_insure_bonus_awarded_user_ids(
+                already_awarded_shield_ids = (
+                    self.data_manager.get_shield_bonus_awarded_user_ids(
+                        self.daily_question_id
+                    )
+                )
+                already_awarded_freebie_ids = (
+                    self.data_manager.get_freebie_bonus_awarded_user_ids(
                         self.daily_question_id
                     )
                 )
@@ -1121,12 +1140,18 @@ class GameRunner:
                     apply_streak_resets=False,
                     apply_crowd_wisdom=True,
                     already_awarded_crowd_wisdom=already_awarded_user_ids,
-                    already_awarded_insure=already_awarded_insure_ids,
+                    already_awarded_shield=already_awarded_shield_ids,
+                    already_awarded_freebie=already_awarded_freebie_ids,
                 )
-                for user_id, bonus in transition.insure_bonuses.items():
+                for user_id, bonus in transition.shield_bonuses.items():
                     self.player_manager.update_score(user_id, bonus)
                     self.data_manager.log_powerup_usage(
-                        user_id, "insure_bonus", None, self.daily_question_id
+                        user_id, "shield_bonus", None, self.daily_question_id
+                    )
+                for user_id, bonus in transition.freebie_bonuses.items():
+                    self.player_manager.update_score(user_id, bonus)
+                    self.data_manager.log_powerup_usage(
+                        user_id, "freebie_bonus", None, self.daily_question_id
                     )
                 for user_id, bonus in transition.crowd_wisdom_bonuses.items():
                     self.player_manager.update_score(user_id, bonus)

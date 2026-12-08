@@ -10,7 +10,6 @@ from src.core.events import PowerUpEvent
 from src.core.scoring import ScoreCalculator
 from src.core.state import DailyPlayerState
 
-INSURE_TYPES = frozenset({"insure", "insure_preload"})
 MYSTERY_BOX_ITEMS: tuple[str, ...] = (
     "freebie",
     "shield",
@@ -37,8 +36,6 @@ class GuessTransition:
     points_earned: int
     rest_bonus: int = 0
     consume_pending_rest_multiplier: bool = False
-    jinx_attacker_id: str | None = None
-    jinx_transfer: int = 0
     freebie_bonus: int = 0
     item_boost_bonus: int = 0
     attack_attacker_id: str | None = None
@@ -54,11 +51,6 @@ class PowerUpTransition:
 
     rejection_reason: str | None = None
     pending_rest_multiplier_increment: float = 0.0
-    whiffed_jinx_id: str | None = None
-    jinx_transfer: int = 0
-    jinx_bonus_delta: int = 0
-    insure_bonus_delta: int = 0
-    streak_deducted: int = 0
     self_score_delta: int = 0
     whiffed_attack_from: str | None = None
     whiffed_attack_type: str | None = None
@@ -74,8 +66,6 @@ class EndOfDayTransition:
     """State changes and settlement effects produced at the end of a day."""
 
     streak_resets: dict[str, int] = field(default_factory=dict)
-    jinx_refunds: dict[str, int] = field(default_factory=dict)
-    insure_bonuses: dict[str, int] = field(default_factory=dict)
     shield_bonuses: dict[str, int] = field(default_factory=dict)
     freebie_bonuses: dict[str, int] = field(default_factory=dict)
     crowd_wisdom_bonuses: dict[str, int] = field(default_factory=dict)
@@ -125,17 +115,6 @@ class DailyGameReducer:
 
     def __init__(self, config: ConfigReader):
         self._score_calculator = ScoreCalculator(config)
-        self.jinx_share_ratio = float(config.get("JBOT_JINX_SHARE_RATIO", "0.25"))
-        self.jinx_streak_cost = int(config.get("JBOT_JINX_STREAK_COST", "2") or "2")
-        self.jinx_whiff_refund = int(config.get("JBOT_JINX_WHIFF_REFUND", "1") or "1")
-        self.insure_streak_cost = int(config.get("JBOT_INSURE_STREAK_COST", "1") or "1")
-        self.insure_jinx_mitigation = min(
-            1.0,
-            max(0.0, float(config.get("JBOT_INSURE_JINX_MITIGATION", "0.5") or "0.5")),
-        )
-        self.insure_unattacked_bonus = int(
-            config.get("JBOT_INSURE_UNATTACKED_BONUS", "15") or "15"
-        )
         # Per-rest increment: top is paid at 1st place, bottom at last place. Equal
         # values (the default when BOTTOM is unset) mean no rank scaling.
         self.rest_multiplier = float(config.get("JBOT_REST_MULTIPLIER", "0.2") or "0.2")
@@ -236,7 +215,6 @@ class DailyGameReducer:
         if not is_correct:
             return GuessTransition(
                 points_earned=0,
-                jinx_attacker_id=state.jinxed_by,
                 attack_attacker_id=state.incoming_attack_from,
                 attack_type=state.incoming_attack_type,
             )
@@ -275,22 +253,16 @@ class DailyGameReducer:
             draft, player_id
         )
 
-        jinx_attacker_id = state.jinxed_by
-        jinx_transfer = self._resolve_jinx(draft, player_id)
-
         return GuessTransition(
             points_earned=(
                 points_earned
                 + rest_bonus
                 + freebie_bonus
                 + item_boost_bonus
-                - jinx_transfer
                 - attack_transfer
             ),
             rest_bonus=rest_bonus,
             consume_pending_rest_multiplier=consume_pending_rest_multiplier,
-            jinx_attacker_id=jinx_attacker_id,
-            jinx_transfer=jinx_transfer,
             freebie_bonus=freebie_bonus,
             item_boost_bonus=item_boost_bonus,
             attack_attacker_id=attack_attacker_id,
@@ -337,39 +309,6 @@ class DailyGameReducer:
             attacker_state.score_stolen += transfer
         return transfer, False, pierced_shield
 
-    def _resolve_jinx(self, draft: _DraftState, target_id: str) -> int:
-        target_state = draft.writable(target_id)
-        attacker_id = target_state.jinxed_by
-        if not attacker_id:
-            return 0
-
-        attacker_state = draft.writable(attacker_id)
-        share = self._jinx_share(target_state)
-        if share > 0:
-            target_state.score_earned -= share
-            attacker_state.score_earned += share
-            attacker_state.score_stolen += share
-        return share
-
-    @property
-    def insured_jinx_share_ratio(self) -> float:
-        """Jinx share ratio against an insured target."""
-        return self.jinx_share_ratio * (1.0 - self.insure_jinx_mitigation)
-
-    def _jinx_share(self, target_state: DailyPlayerState) -> int:
-        """Points a jinx takes from the target.
-
-        The rest-multiplier bonus is immune, and insurance reduces the share.
-        """
-        earned_only = target_state.score_earned - target_state.score_stolen
-        eligible = earned_only - target_state.bonuses.get("rest", 0)
-        ratio = (
-            self.insured_jinx_share_ratio
-            if target_state.is_insured
-            else self.jinx_share_ratio
-        )
-        return max(0, int(eligible * ratio))
-
     def rest_increment(self, rank_fraction: float = 0.0) -> float:
         """Multiplier a single rest adds; rank_fraction is 0.0 (1st) to 1.0 (last)."""
         fraction = min(1.0, max(0.0, rank_fraction))
@@ -398,17 +337,6 @@ class DailyGameReducer:
         ):
             return ReducerResult(draft.states, PowerUpTransition())
 
-        # "jinx_late" retained so historical DB rows still replay identically to "jinx"
-        if (
-            ptype in {"jinx", "jinx_late", "jinx_preload"}
-            and target_id
-            and self._is_retaliation_blocked(draft, user_id, target_id)
-        ):
-            return ReducerResult(
-                draft.states,
-                PowerUpTransition(rejection_reason="retaliation_blocked"),
-            )
-
         if ptype == "rest":
             state = self._get_state(draft, user_id)
             if state.is_correct:
@@ -417,8 +345,6 @@ class DailyGameReducer:
                     PowerUpTransition(rejection_reason="already_answered"),
                 )
             state.is_resting = True
-            whiffed_jinx_id = state.jinxed_by
-            state.jinxed_by = None
             whiffed_attack_from = state.incoming_attack_from
             whiffed_attack_type = state.incoming_attack_type
             state.incoming_attack_from = None
@@ -430,7 +356,6 @@ class DailyGameReducer:
                     pending_rest_multiplier_increment=self.rest_increment(
                         rest_rank_fraction
                     ),
-                    whiffed_jinx_id=whiffed_jinx_id,
                     self_score_delta=freebie_delta,
                     whiffed_attack_from=whiffed_attack_from,
                     whiffed_attack_type=whiffed_attack_type,
@@ -539,44 +464,6 @@ class DailyGameReducer:
                 ),
             )
 
-        if ptype in INSURE_TYPES:
-            state = self._get_state(draft, user_id)
-            if state.attacked_by and state.is_correct:
-                return ReducerResult(
-                    draft.states,
-                    PowerUpTransition(rejection_reason="insurance_fraud"),
-                )
-            if state.is_resting:
-                return ReducerResult(
-                    draft.states,
-                    PowerUpTransition(rejection_reason="already_resting"),
-                )
-            deducted, bonus_delta = self._charge_streak_cost(
-                draft, user_id, initial_streak, self.insure_streak_cost
-            )
-            state.is_insured = True
-            return ReducerResult(
-                draft.states,
-                PowerUpTransition(
-                    streak_deducted=deducted,
-                    insure_bonus_delta=bonus_delta,
-                ),
-            )
-
-        if event.powerup_type in {"jinx", "jinx_late", "jinx_preload"} and target_id:
-            deducted, bonus_delta = self._charge_streak_cost(
-                draft, user_id, initial_streak, self.jinx_streak_cost
-            )
-            transfer = self._apply_jinx(draft, user_id, target_id)
-            return ReducerResult(
-                draft.states,
-                PowerUpTransition(
-                    streak_deducted=deducted,
-                    jinx_transfer=transfer,
-                    jinx_bonus_delta=bonus_delta,
-                ),
-            )
-
         return ReducerResult(draft.states, PowerUpTransition())
 
     def reduce_end_of_day(
@@ -586,15 +473,13 @@ class DailyGameReducer:
         prev_streak_keepers: set[str] | None = None,
         apply_streak_resets: bool = True,
         apply_crowd_wisdom: bool = True,
-        apply_insure_bonus: bool = True,
         already_awarded_crowd_wisdom: set[str] | None = None,
-        already_awarded_insure: set[str] | None = None,
         apply_shield_bonus: bool = True,
         already_awarded_shield: set[str] | None = None,
         apply_freebie_bonus: bool = True,
         already_awarded_freebie: set[str] | None = None,
     ) -> ReducerResult:
-        """Settle streaks, shield/insurance payouts, and Crowd Wisdom deterministically."""
+        """Settle streaks, shield/freebie payouts, and Crowd Wisdom deterministically."""
         next_state = deepcopy(dict(daily_state))
         previous_keepers = prev_streak_keepers or set()
         transition = EndOfDayTransition()
@@ -613,33 +498,6 @@ class DailyGameReducer:
                     state = next_state.setdefault(user_id, DailyPlayerState())
                     state.streak_delta = -player.answer_streak
                     transition.streak_resets[user_id] = player.answer_streak
-
-            # A jinx on someone who did not solve (missed or rested) refunds part of
-            # the attacker's cost, unless the attacker's streak was reset anyway.
-            for user_id, state in next_state.items():
-                if not state.jinx_target or user_id in transition.streak_resets:
-                    continue
-                target_state = next_state.get(state.jinx_target)
-                if target_state is not None and target_state.is_correct:
-                    continue
-                if self.jinx_whiff_refund > 0:
-                    state.streak_delta += self.jinx_whiff_refund
-                    transition.jinx_refunds[user_id] = self.jinx_whiff_refund
-
-        # Legacy insure unattacked payout (removed in Phase 2).
-        if apply_insure_bonus and self.insure_unattacked_bonus > 0:
-            awarded_insure = already_awarded_insure or set()
-            for user_id, state in next_state.items():
-                if (
-                    state.is_insured
-                    and state.is_correct
-                    and not state.attacked_by
-                    and user_id not in awarded_insure
-                    and "insure" not in state.bonuses
-                ):
-                    state.score_earned += self.insure_unattacked_bonus
-                    state.bonuses["insure"] = self.insure_unattacked_bonus
-                    transition.insure_bonuses[user_id] = self.insure_unattacked_bonus
 
         # Unattacked Shield EOD payout (Tier 1 only; Superboost upgrades to Tier 2).
         if apply_shield_bonus and self.shield_unattacked_bonus > 0:
@@ -829,25 +687,6 @@ class DailyGameReducer:
         )
         return correct_solvers, active_participants
 
-    def is_retaliation_blocked(
-        self,
-        daily_state: Mapping[str, DailyPlayerState],
-        attacker_id: str,
-        target_id: str,
-    ) -> bool:
-        """Return whether the target has already attacked the attacker today."""
-        state = daily_state.get(str(attacker_id))
-        return state is not None and str(target_id) in state.attacked_by
-
-    def is_insurance_fraud(
-        self,
-        daily_state: Mapping[str, DailyPlayerState],
-        player_id: str,
-    ) -> bool:
-        """Return whether a jinx has already publicly landed on the player today."""
-        state = daily_state.get(str(player_id))
-        return state is not None and bool(state.attacked_by) and state.is_correct
-
     def is_shield_fraud(
         self,
         daily_state: Mapping[str, DailyPlayerState],
@@ -970,67 +809,3 @@ class DailyGameReducer:
     @staticmethod
     def _get_state(draft: _DraftState, player_id: str) -> DailyPlayerState:
         return draft.writable(player_id)
-
-    def _is_retaliation_blocked(
-        self,
-        draft: _DraftState,
-        attacker_id: str,
-        target_id: str,
-    ) -> bool:
-        attacker_state = self._get_state(draft, attacker_id)
-        return target_id in attacker_state.attacked_by
-
-    def _apply_jinx(
-        self,
-        draft: _DraftState,
-        attacker_id: str,
-        target_id: str,
-    ) -> int:
-        """Link attacker to target; transfer immediately if the target already solved."""
-        attacker_state = self._get_state(draft, attacker_id)
-        target_state = self._get_state(draft, target_id)
-        attacker_state.jinx_target = target_id
-        target_state.jinxed_by = attacker_id
-        target_state.attacked_by.add(attacker_id)
-
-        if not target_state.is_correct:
-            return 0
-
-        transfer = self._jinx_share(target_state)
-        if transfer > 0:
-            target_state.score_earned -= transfer
-            attacker_state.score_earned += transfer
-            attacker_state.score_stolen += transfer
-        return transfer
-
-    def _charge_streak_cost(
-        self, draft: _DraftState, user_id: str, initial_streak: int, cost: int
-    ) -> tuple[int, int]:
-        """Deduct a power-up streak cost; return (days deducted, streak bonus delta).
-
-        If the player already answered, their earned streak bonus is recalculated
-        for the reduced streak. Otherwise the reduction applies to their later answer.
-        """
-        state = self._get_state(draft, user_id)
-        current_streak = max(0, initial_streak + state.streak_delta)
-        new_streak = max(0, current_streak - cost)
-        state.streak_delta = new_streak - initial_streak
-
-        bonus_delta = 0
-        if state.is_correct and "streak" in state.bonuses:
-            bonus_delta = self._recalculate_streak_bonus(state, new_streak)
-        return current_streak - new_streak, bonus_delta
-
-    def _recalculate_streak_bonus(
-        self, state: DailyPlayerState, new_streak: int
-    ) -> int:
-        old_bonus = state.bonuses.get("streak", 0)
-        new_bonus = self._score_calculator.get_streak_bonus(new_streak)
-        delta = new_bonus - old_bonus
-        if delta != 0:
-            state.score_earned += delta
-        if new_bonus > 0:
-            state.bonuses["streak"] = new_bonus
-        else:
-            state.bonuses.pop("streak", None)
-        return delta

@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import json
 from typing import Optional
 from db.database import Database
 from data.readers.question import Question
@@ -117,6 +118,22 @@ class DataManager:
         """Return a transaction context for grouping DataManager operations."""
         return self._db.transaction()
 
+    @staticmethod
+    def _parse_item_bank(raw: str | None) -> list[str]:
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(parsed, list):
+            return []
+        return [str(item) for item in parsed]
+
+    @staticmethod
+    def _serialize_item_bank(items: list[str] | tuple[str, ...]) -> str:
+        return json.dumps([str(item) for item in items])
+
     def load_players(self) -> dict:
         """
         Reads the players table and returns a dictionary of Player objects keyed by discord_id.
@@ -124,6 +141,7 @@ class DataManager:
         players = {}
         query = """
             SELECT id, name, score, season_score, answer_streak, pending_rest_multiplier,
+                   item_bank,
                    lifetime_questions, lifetime_correct, lifetime_first_answers, lifetime_best_streak
             FROM players
         """
@@ -138,6 +156,7 @@ class DataManager:
                 pending_rest_multiplier=float(
                     record.get("pending_rest_multiplier", 0.0)
                 ),
+                item_bank=self._parse_item_bank(record.get("item_bank")),
                 lifetime_questions=record.get("lifetime_questions", 0),
                 lifetime_correct=record.get("lifetime_correct", 0),
                 lifetime_first_answers=record.get("lifetime_first_answers", 0),
@@ -156,6 +175,7 @@ class DataManager:
         """Retrieves a single player from the database."""
         query = """
             SELECT id, name, score, season_score, answer_streak, pending_rest_multiplier,
+                   item_bank,
                    lifetime_questions, lifetime_correct, lifetime_first_answers, lifetime_best_streak
             FROM players
             WHERE id = ?
@@ -172,6 +192,7 @@ class DataManager:
                 pending_rest_multiplier=float(
                     record.get("pending_rest_multiplier", 0.0)
                 ),
+                item_bank=self._parse_item_bank(record.get("item_bank")),
                 lifetime_questions=record.get("lifetime_questions", 0),
                 lifetime_correct=record.get("lifetime_correct", 0),
                 lifetime_first_answers=record.get("lifetime_first_answers", 0),
@@ -225,6 +246,29 @@ class DataManager:
         """Clears the pending rest multiplier for a player (sets to 0.0)."""
         query = "UPDATE players SET pending_rest_multiplier = 0.0 WHERE id = ?"
         self._db.execute_update(query, (player_id,))
+
+    def get_item_bank(self, player_id: str) -> list[str]:
+        """Returns the Mystery Box item bank queue for a player."""
+        rows = self._db.execute_query(
+            "SELECT item_bank FROM players WHERE id = ?", (player_id,)
+        )
+        if not rows:
+            return []
+        return self._parse_item_bank(rows[0].get("item_bank"))
+
+    def set_item_bank(self, player_id: str, items: list[str] | tuple[str, ...]):
+        """Persists a player's Mystery Box item bank queue."""
+        self._db.execute_update(
+            "UPDATE players SET item_bank = ? WHERE id = ?",
+            (self._serialize_item_bank(items), player_id),
+        )
+
+    def get_all_item_banks(self) -> dict[str, list[str]]:
+        """Returns all players' Mystery Box item banks keyed by player ID."""
+        rows = self._db.execute_query("SELECT id, item_bank FROM players")
+        return {
+            row["id"]: self._parse_item_bank(row.get("item_bank")) for row in rows or []
+        }
 
     def clear_stale_rest_multipliers(self, daily_question_id: int):
         """
@@ -385,9 +429,9 @@ class DataManager:
                 season_id, season_points, season_questions_answered,
                 season_correct_answers, season_first_answers,
                 season_current_streak, season_best_streak,
-                pending_rest_multiplier
+                pending_rest_multiplier, item_bank
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         for player in players.values():
@@ -407,6 +451,7 @@ class DataManager:
                     ss.get("current_streak", 0),
                     ss.get("best_streak", 0),
                     player.pending_rest_multiplier,
+                    self._serialize_item_bank(player.item_bank),
                 ),
             )
 
@@ -423,7 +468,7 @@ class DataManager:
         """
         query = """
             SELECT dps.player_id, dps.score, dps.answer_streak,
-                   dps.season_points, dps.pending_rest_multiplier, p.name
+                   dps.season_points, dps.pending_rest_multiplier, dps.item_bank, p.name
             FROM daily_player_states dps
             LEFT JOIN players p ON dps.player_id = p.id
             WHERE dps.daily_question_id = ?
@@ -445,6 +490,7 @@ class DataManager:
                 pending_rest_multiplier=float(
                     record.get("pending_rest_multiplier", 0.0) or 0.0
                 ),
+                item_bank=self._parse_item_bank(record.get("item_bank")),
             )
 
         return snapshot
@@ -456,17 +502,15 @@ class DataManager:
 
         Actions performed (all in one transaction-equivalent batch):
         1. Restore players.score / season_score / answer_streak /
-           pending_rest_multiplier for every snapshotted player.
+           pending_rest_multiplier / item_bank for every snapshotted player.
         2. Restore season_scores stats when a season was active at snapshot time.
-        3. Re-NULL any preload powerup rows that were hydrated to this question
-           so they can be re-applied to the replacement question.
         """
         rows = self._db.execute_query(
             """
             SELECT player_id, score, answer_streak, season_id,
                    season_points, season_questions_answered, season_correct_answers,
                    season_first_answers, season_current_streak, season_best_streak,
-                   pending_rest_multiplier
+                   pending_rest_multiplier, item_bank
             FROM daily_player_states
             WHERE daily_question_id = ?
             """,
@@ -491,7 +535,8 @@ class DataManager:
                 """
                 UPDATE players
                 SET score = ?, answer_streak = ?,
-                    season_score = ?, pending_rest_multiplier = ?
+                    season_score = ?, pending_rest_multiplier = ?,
+                    item_bank = ?
                 WHERE id = ?
                 """,
                 (
@@ -499,6 +544,7 @@ class DataManager:
                     row["answer_streak"],
                     season_points,
                     row.get("pending_rest_multiplier") or 0.0,
+                    row.get("item_bank") or "[]",
                     pid,
                 ),
             )
@@ -524,14 +570,6 @@ class DataManager:
                         sid,
                     ),
                 )
-
-        # 3. Re-NULL preload rows so they get re-hydrated with the new question.
-        self._db.execute_update(
-            "UPDATE powerup_usage SET question_id = NULL, event_sequence = NULL "
-            "WHERE question_id = ? AND powerup_type IN "
-            "('jinx_preload', 'insure_preload')",
-            (daily_question_id,),
-        )
 
         logging.info(
             "rollback_question_day: restored %d players from snapshot "
@@ -964,59 +1002,6 @@ class DataManager:
         results = self._db.execute_query(query, (question_id,))
         return results
 
-    def get_pending_powerup(self, user_id: str) -> dict | None:
-        """Returns the first unapplied overnight powerup for a player, or None."""
-        query = "SELECT * FROM powerup_usage WHERE user_id = ? AND question_id IS NULL LIMIT 1"
-        results = self._db.execute_query(query, (user_id,))
-        return results[0] if results else None
-
-    def get_pending_powerup_for_target(
-        self, target_user_id: str, powerup_type: str
-    ) -> dict | None:
-        """Returns the first unapplied overnight powerup of the given type targeting a player."""
-        query = (
-            "SELECT * FROM powerup_usage"
-            " WHERE target_user_id = ? AND powerup_type = ? AND question_id IS NULL LIMIT 1"
-        )
-        results = self._db.execute_query(query, (target_user_id, powerup_type))
-        return results[0] if results else None
-
-    def get_pending_powerups(self) -> list[dict]:
-        """Returns all unapplied overnight preload powerups in insertion order."""
-        rows = self._db.execute_query(
-            "SELECT * FROM powerup_usage"
-            " WHERE question_id IS NULL AND powerup_type IN"
-            " ('jinx_preload', 'insure_preload')"
-            " ORDER BY id"
-        )
-        return list(rows) if rows else []
-
-    def promote_pending_powerup(self, usage_id: int, question_id: int) -> None:
-        """Assigns an unapplied overnight preload row to the given question."""
-        self._db.execute_update(
-            "UPDATE powerup_usage SET question_id = ?, event_sequence = ("
-            + _NEXT_EVENT_SEQUENCE
-            + ") WHERE id = ? AND question_id IS NULL",
-            (question_id, question_id, question_id, usage_id),
-        )
-
-    def delete_pending_powerup(self, usage_id: int) -> None:
-        """Deletes a rejected unapplied overnight preload row."""
-        self._db.execute_update(
-            "DELETE FROM powerup_usage WHERE id = ? AND question_id IS NULL",
-            (usage_id,),
-        )
-
-    def apply_pending_powerups(self, question_id: int) -> list[dict]:
-        """
-        Marks all unapplied overnight preload powerups as applied to the given question.
-        Returns the list of rows that were updated.
-        """
-        pending = self.get_pending_powerups()
-        for row in pending:
-            self.promote_pending_powerup(row["id"], question_id)
-        return pending
-
     def log_score_adjustment(
         self, player_id: str, admin_id: str, amount: int, reason: str
     ):
@@ -1155,15 +1140,63 @@ class DataManager:
         rows = self._db.execute_query(query, (daily_question_id,))
         return {row["user_id"] for row in rows}
 
-    def get_insure_bonus_awarded_user_ids(self, daily_question_id: int) -> set[str]:
-        """Returns user IDs that already received the unattacked insure bonus today."""
+    def get_shield_bonus_awarded_user_ids(self, daily_question_id: int) -> set[str]:
+        """Returns user IDs that already received the unattacked Shield bonus today."""
         query = """
             SELECT DISTINCT user_id
             FROM powerup_usage
-            WHERE question_id = ? AND powerup_type = 'insure_bonus'
+            WHERE question_id = ? AND powerup_type = 'shield_bonus'
         """
         rows = self._db.execute_query(query, (daily_question_id,))
         return {row["user_id"] for row in rows}
+
+    def get_freebie_bonus_awarded_user_ids(self, daily_question_id: int) -> set[str]:
+        """Returns user IDs that already received a deferred Freebie EOD payout today."""
+        query = """
+            SELECT DISTINCT user_id
+            FROM powerup_usage
+            WHERE question_id = ? AND powerup_type = 'freebie_bonus'
+        """
+        rows = self._db.execute_query(query, (daily_question_id,))
+        return {row["user_id"] for row in rows}
+
+    def get_item_grant_user_ids(self, daily_question_id: int) -> set[str]:
+        """Returns user IDs that already received a Mystery Box grant for this question."""
+        query = """
+            SELECT DISTINCT user_id
+            FROM powerup_usage
+            WHERE question_id = ? AND powerup_type LIKE 'item_grant:%'
+        """
+        rows = self._db.execute_query(query, (daily_question_id,))
+        return {row["user_id"] for row in rows}
+
+    def get_recent_active_player_ids(self, days: int = 14) -> set[str]:
+        """Returns IDs of players active in the current season or within `days` days."""
+        window = f"-{max(1, int(days))} days"
+        active_ids: set[str] = set()
+        current_season = self.get_current_season()
+        if current_season is not None:
+            season_rows = self._db.execute_query(
+                "SELECT player_id FROM season_scores WHERE season_id = ?",
+                (current_season.season_id,),
+            )
+            active_ids.update(row["player_id"] for row in season_rows or [])
+
+        recent_rows = self._db.execute_query(
+            """
+            SELECT DISTINCT player_id AS pid
+            FROM guesses
+            WHERE guessed_at >= datetime('now', ?)
+            UNION
+            SELECT DISTINCT user_id AS pid
+            FROM powerup_usage
+            WHERE used_at >= datetime('now', ?)
+              AND powerup_type NOT LIKE 'item_grant:%'
+            """,
+            (window, window),
+        )
+        active_ids.update(row["pid"] for row in recent_rows or [])
+        return active_ids
 
     def get_last_correct_guess_date(self, player_id: str) -> Optional[date]:
         """
@@ -1481,11 +1514,11 @@ class DataManager:
     def reset_all_player_season_scores(self):
         """
         Reset all players' season_score and answer_streak to 0.
-        Also clears pending_rest_multiplier so a rest taken on the last day of the
-        previous season does not carry over and grant a bonus on the first day of
-        the new season.
+        Also clears pending_rest_multiplier and item_bank so state from the
+        previous season does not carry over into the new season.
         Called at the start of a new season.
         """
         self._db.execute_update(
-            "UPDATE players SET season_score = 0, answer_streak = 0, pending_rest_multiplier = 0.0"
+            "UPDATE players SET season_score = 0, answer_streak = 0, "
+            "pending_rest_multiplier = 0.0, item_bank = '[]'"
         )

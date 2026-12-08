@@ -274,14 +274,18 @@ class TestJinxAfterAddAnswer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(powerup_manager.daily_state["target"].is_correct)
         return powerup_manager
 
-    async def test_jinx_after_correction_is_retroactive(self):
+    async def test_steal_after_correction_is_retroactive(self):
         powerup_manager = await self._apply_answer_correction()
+        self.player_manager.set_item_bank("attacker", ["steal"])
         target_score = self.player_manager.get_player("target").score
         attacker_score = self.player_manager.get_player("attacker").score
 
-        message = powerup_manager.jinx("attacker", "target", self.daily_question_id)
+        outcome = powerup_manager.use_active_item(
+            "attacker", self.daily_question_id, target_id="target"
+        )
 
-        self.assertIn("already answered", message)
+        self.assertTrue(outcome.public)
+        self.assertIn("Stole", outcome)
         self.assertLess(self.player_manager.get_player("target").score, target_score)
         self.assertGreater(
             self.player_manager.get_player("attacker").score, attacker_score

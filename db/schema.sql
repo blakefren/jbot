@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS "players" (
     season_score INTEGER DEFAULT 0, -- Current season score (reset monthly)
     answer_streak INTEGER DEFAULT 0, -- Current season streak (reset monthly)
     pending_rest_multiplier REAL DEFAULT 0.0,
+    item_bank TEXT NOT NULL DEFAULT '[]', -- FIFO JSON array of <= 2 item slugs
     -- Lifetime statistics
     lifetime_questions INTEGER DEFAULT 0,
     lifetime_correct INTEGER DEFAULT 0,
@@ -143,8 +144,9 @@ CREATE TABLE IF NOT EXISTS daily_player_states (
     season_first_answers INTEGER DEFAULT 0,
     season_current_streak INTEGER DEFAULT 0,
     season_best_streak INTEGER DEFAULT 0,
-    -- Carry-over rest multiplier at snapshot time (needed for accurate rollback)
+    -- Carry-over rest multiplier and Mystery Box queue at snapshot time
     pending_rest_multiplier REAL DEFAULT 0.0,
+    item_bank TEXT NOT NULL DEFAULT '[]',
     snapshot_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (daily_question_id) REFERENCES daily_questions (id),
     FOREIGN KEY (player_id) REFERENCES players (id),

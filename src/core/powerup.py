@@ -1,11 +1,12 @@
 """
-POWERUP mode logic for jbot trivia game.
-Implements power-up actions: jinx, insure, and rest.
+Mystery Box & Rest power-up logic for jbot trivia game.
+Implements Mystery Box FIFO bank actions (use, discard, 8:00 PM settlement) and rest.
 """
 
 import logging
 from copy import deepcopy
 from functools import wraps
+
 from src.cfg.main import ConfigReader
 from src.core.base_manager import BaseManager, serialize_game_action
 from src.core.data_manager import DataManager
@@ -15,8 +16,12 @@ from src.core.events import (
     PowerUpOutcome,
     RestOutcome,
 )
+from src.core.game_reducer import (
+    ATTACK_ITEMS,
+    DailyGameReducer,
+    MysteryBoxSettlement,
+)
 from src.core.player_manager import PlayerManager
-from src.core.game_reducer import DailyGameReducer
 from src.core.state import DailyPlayerState
 
 
@@ -24,21 +29,9 @@ def _transactional_powerup_action(method):
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         state_snapshot = self.snapshot_transaction_state()
-        target_id = None
-        if method.__name__ == "jinx":
-            target_id = kwargs.get("target_id")
-            if target_id is None and len(args) >= 2:
-                target_id = args[1]
-        target_was_correct = (
-            state_snapshot.get(str(target_id)).is_correct
-            if target_id is not None and str(target_id) in state_snapshot
-            else False
-        )
         try:
             with self.data_manager.transaction():
                 result = method(self, *args, **kwargs)
-                if method.__name__ == "jinx":
-                    return PowerUpOutcome(str(result), public=target_was_correct)
                 if method.__name__ == "rest" and isinstance(result, tuple):
                     return RestOutcome(result[0], result[1])
                 return result
@@ -57,21 +50,27 @@ class PowerUpError(Exception):
         super().__init__(self.message)
 
 
-COMBAT_USED_MESSAGE = "You have already used a combat power-up (jinx or insure) today."
-OVERLOAD_QUEUED_MESSAGE = "You already have a powerup queued for tomorrow."
-RESTING_INSURE_MESSAGE = (
-    "You are resting today — resting players can't be jinxed or earn the "
-    "insurance bonus!"
+SHIELD_FRAUD_MESSAGE = (
+    "🚨 Too late! An attack has already landed on you today — you can't pop "
+    "Shield retroactively."
 )
-INSURANCE_FRAUD_MESSAGE = (
-    "🚨 Insurance fraud! You can't buy insurance after you've already been "
-    "jinxed. Nice try."
-)
+RESTING_ITEM_MESSAGE = "You are resting today — you can't use that item while resting."
+ALREADY_PROTECTED_MESSAGE = "You already have a Shield active today."
+
+ITEM_LABELS: dict[str, str] = {
+    "freebie": "Freebie",
+    "shield": "Shield",
+    "pickpocket": "Pickpocket",
+    "steal": "Steal",
+    "boost": "Boost",
+    "heist": "Heist",
+    "superboost": "Superboost",
+}
 
 
 class PowerUpManager(BaseManager):
     """
-    Manages power-up actions for jbot trivia game, including jinx, insure, and rest.
+    Manages Mystery Box power-ups and Rest for jbot trivia game.
     """
 
     def __init__(
@@ -92,29 +91,58 @@ class PowerUpManager(BaseManager):
         _config = config or ConfigReader()
         self.config = _config
         self.reducer = DailyGameReducer(_config)
-        # Config-driven constants
-        self.emoji_jinxed = _config.get("JBOT_EMOJI_JINXED", "🥶")
-        self.emoji_insured = _config.get("JBOT_EMOJI_INSURED", "🛡️")
+        # Config-driven emojis
         self.emoji_rest = _config.get("JBOT_EMOJI_REST", "😴")
         self.emoji_rest_wakeup = _config.get("JBOT_EMOJI_REST_WAKEUP", "⏰")
         self.emoji_streak = _config.get("JBOT_EMOJI_STREAK", "🔥")
+        self.emoji_item_box = _config.get("JBOT_EMOJI_ITEM_BOX", "❓")
+        self.emoji_freebie = _config.get("JBOT_EMOJI_FREEBIE", "🪙")
+        self.emoji_shield = _config.get("JBOT_EMOJI_SHIELD", "🛡️")
+        self.emoji_shield_payout = _config.get("JBOT_EMOJI_SHIELD_PAYOUT", "💰")
+        self.emoji_pickpocket = _config.get("JBOT_EMOJI_PICKPOCKET", "🎲")
+        self.emoji_steal = _config.get("JBOT_EMOJI_STEAL", "🥷")
+        self.emoji_heist = _config.get("JBOT_EMOJI_HEIST", "👑")
+        self.emoji_whiff = _config.get("JBOT_EMOJI_WHIFF", "💨")
+        self.emoji_boost = _config.get("JBOT_EMOJI_BOOST", "🚀")
+        self.emoji_superboost = _config.get("JBOT_EMOJI_SUPERBOOST", "🌟")
         self.rest_multiplier = self.reducer.rest_multiplier
-        self.jinx_share_ratio = self.reducer.jinx_share_ratio
         # Transient state for the day
         self.daily_state: dict[str, DailyPlayerState] = {}
 
+    def item_emoji(self, item_type: str | None) -> str:
+        """Return the configured emoji for a Mystery Box item."""
+        mapping = {
+            "freebie": self.emoji_freebie,
+            "shield": self.emoji_shield,
+            "pickpocket": self.emoji_pickpocket,
+            "steal": self.emoji_steal,
+            "boost": self.emoji_boost,
+            "heist": self.emoji_heist,
+            "superboost": self.emoji_superboost,
+        }
+        return mapping.get(item_type or "", self.emoji_item_box)
+
+    @staticmethod
+    def item_label(item_type: str | None) -> str:
+        """Return the player-facing display name for a Mystery Box item."""
+        if not item_type:
+            return "Item"
+        return ITEM_LABELS.get(item_type, item_type.capitalize())
+
     def _get_daily_state(self, player_id: str) -> DailyPlayerState:
-        if player_id not in self.daily_state:
-            self.daily_state[player_id] = DailyPlayerState()
-        return self.daily_state[player_id]
+        pid = str(player_id)
+        if pid not in self.daily_state:
+            self.daily_state[pid] = DailyPlayerState()
+        return self.daily_state[pid]
 
     def _has_answered_today(self, player_id: str) -> bool:
         """Return whether reducer state or persisted history says the player answered."""
-        state = self._get_daily_state(player_id)
+        pid = str(player_id)
+        state = self._get_daily_state(pid)
         if state.is_correct:
             return True
         return (
-            self.data_manager.get_last_correct_guess_date(player_id)
+            self.data_manager.get_last_correct_guess_date(pid)
             == self.data_manager.get_today()
         )
 
@@ -135,11 +163,7 @@ class PowerUpManager(BaseManager):
 
         Called by GameRunner._setup_new_question when force_new=True so that
         skipping a question leaves players in their pre-question state (scores,
-        streaks, season stats all restored) and overnight preloads are re-queued
-        for the replacement question.
-
-        Args:
-            old_question_id: The daily_question_id of the question being replaced.
+        streaks, season stats, pending_rest_multiplier, and item_bank all restored).
         """
         self.data_manager.rollback_question_day(old_question_id)
         self.reset_daily_state()
@@ -149,16 +173,9 @@ class PowerUpManager(BaseManager):
         )
 
     def restore_daily_state(self, player_id: str, simulated_state: DailyPlayerState):
-        """
-        Restores the daily state for a player from the simulator.
-        """
-        # If simulated_state is already the class (which it should be now), just assign it
+        """Restores the daily state for a player from the simulator."""
         if isinstance(simulated_state, DailyPlayerState):
-            self.daily_state[player_id] = simulated_state
-        else:
-            # Fallback for safety if passed a dict (e.g. from old tests)
-            # But we should update tests too.
-            pass
+            self.daily_state[str(player_id)] = simulated_state
 
     def snapshot_transaction_state(self) -> dict[str, DailyPlayerState]:
         return deepcopy(self.daily_state)
@@ -166,97 +183,112 @@ class PowerUpManager(BaseManager):
     def restore_transaction_state(self, snapshot: dict[str, DailyPlayerState]) -> None:
         self._adopt_daily_state(snapshot)
 
+    def get_player_bank(self, player_id: str) -> list[str]:
+        """Return the player's persisted Mystery Box FIFO item bank."""
+        return self.player_manager.get_item_bank(str(player_id))
+
+    def _standings_scores(self, all_players: dict | None = None) -> dict[str, int]:
+        """Return standings scores for all players (season if active, else all-time)."""
+        players = (
+            all_players
+            if all_players is not None
+            else self.player_manager.get_all_players()
+        )
+        if self.config.is_seasons_enabled():
+            season = self.data_manager.get_current_season()
+            if season:
+                season_scores = self.data_manager.get_season_scores(
+                    season.season_id, limit=1000
+                )
+                score_map = {str(s.player_id): s.points for s in season_scores}
+                return {str(pid): score_map.get(str(pid), 0) for pid in players.keys()}
+        return {str(pid): p.score for pid, p in players.items()}
+
+    def get_valid_steal_targets(self, attacker_id: str) -> list[tuple[str, str]]:
+        """Return eligible (player_id, player_name) targets sorted by standings."""
+        all_players = self.player_manager.get_all_players()
+        eligible_ids = self.reducer.eligible_attack_targets(
+            self.daily_state, str(attacker_id), all_players.keys()
+        )
+        scores = self._standings_scores(all_players)
+        eligible_ids.sort(
+            key=lambda pid: (
+                -scores.get(pid, 0),
+                -getattr(all_players[pid], "answer_streak", 0),
+                pid,
+            )
+        )
+        return [(pid, all_players[pid].name) for pid in eligible_ids]
+
+    def resolve_heist_target(self, attacker_id: str) -> tuple[str, str] | None:
+        """Return (player_id, player_name) for the highest-ranked eligible Heist target."""
+        all_players = self.player_manager.get_all_players()
+        scores = self._standings_scores(all_players)
+        target_id = self.reducer.resolve_heist_target(
+            self.daily_state, str(attacker_id), all_players, scores=scores
+        )
+        if not target_id or target_id not in all_players:
+            return None
+        return target_id, all_players[target_id].name
+
     def can_answer(self, player_id: str) -> tuple[bool, str]:
-        """
-        Check if a player is allowed to answer.
-        Returns (bool, reason).
-        """
+        """Check if a player is allowed to answer. Returns (bool, reason)."""
         state = self._get_daily_state(player_id)
         if state.is_resting:
             return False, "You are resting today. You cannot submit any guesses."
         return True, ""
 
-    def can_use_attack_powerup(
-        self, player_id: str, question_id: int | None = None
-    ) -> tuple[bool, str]:
-        """
-        Check if a player can use their daily combat power-up (jinx or insure).
-        Returns (bool, reason).
-        """
-        if question_id is None and self.data_manager.get_pending_powerup(player_id):
-            return False, OVERLOAD_QUEUED_MESSAGE
-        state = self._get_daily_state(player_id)
-        if state.attack_powerup_used_today:
-            return False, COMBAT_USED_MESSAGE
-        return True, ""
-
-    def can_jinx(
-        self, player_id: str, question_id: int | None = None
-    ) -> tuple[bool, str]:
-        """
-        Check if a player can use jinx right now (daytime or overnight preload).
-        Returns (bool, reason).
-        """
-        can_use, reason = self.can_use_attack_powerup(player_id, question_id)
-        if not can_use:
-            return False, reason
-        player = self.player_manager.get_player(player_id)
-        if not player:
-            return False, "Invalid player."
-        cost = self.reducer.jinx_streak_cost
-        if player.answer_streak < cost:
-            return (
-                False,
-                f"Jinx costs {cost} streak days, but your streak is "
-                f"{player.answer_streak}.",
-            )
-        return True, ""
-
-    def can_insure(
-        self, player_id: str, question_id: int | None = None
-    ) -> tuple[bool, str]:
-        """
-        Check if a player can use insure right now (daytime or overnight preload).
-        Returns (bool, reason).
-        """
-        can_use, reason = self.can_use_attack_powerup(player_id, question_id)
-        if not can_use:
-            return False, reason
-        state = self._get_daily_state(player_id)
-        if question_id is not None:
-            if self.reducer.is_insurance_fraud(self.daily_state, player_id):
-                return False, INSURANCE_FRAUD_MESSAGE
-            if state.is_resting:
-                return False, RESTING_INSURE_MESSAGE
-        player = self.player_manager.get_player(player_id)
-        if not player:
-            return False, "Invalid player."
-        cost = self.reducer.insure_streak_cost
-        if player.answer_streak < cost:
-            return (
-                False,
-                f"Insure costs {cost} streak day(s), but your streak is "
-                f"{player.answer_streak}.",
-            )
-        return True, ""
-
     def can_rest(self, player_id: str) -> tuple[bool, str]:
-        """
-        Check if a player can use the rest power-up.
-        Returns (bool, reason).
-        """
-        state = self._get_daily_state(player_id)
+        """Check if a player can use the rest power-up. Returns (bool, reason)."""
+        pid = str(player_id)
+        state = self._get_daily_state(pid)
         if state.is_resting:
             return False, "You are already resting today."
-        if self._has_answered_today(player_id):
+        if self._has_answered_today(pid):
             return False, "You have already answered correctly today. You cannot rest."
-        if not self.player_manager.get_player(player_id):
+        if not self.player_manager.get_player(pid):
             return False, "Invalid player."
         return True, ""
+
+    def can_use_active_item(
+        self, player_id: str, question_id: int | None = None
+    ) -> tuple[bool, str]:
+        """Check if the player's Slot-1 Mystery Box item can be used right now."""
+        if question_id is None:
+            return False, "There is no active question right now."
+        pid = str(player_id)
+        if not self.player_manager.get_player(pid):
+            return False, "Invalid player."
+        bank = self.get_player_bank(pid)
+        if not bank:
+            return False, "Your Mystery Box bank is empty."
+
+        item = bank[0]
+        state = self._get_daily_state(pid)
+
+        if item == "freebie":
+            return True, ""
+        if item == "shield":
+            if state.is_resting:
+                return False, RESTING_ITEM_MESSAGE
+            if self.reducer.is_shield_fraud(self.daily_state, pid):
+                return False, SHIELD_FRAUD_MESSAGE
+            if state.shield_tier >= 1:
+                return False, ALREADY_PROTECTED_MESSAGE
+            return True, ""
+        if item in {"boost", "superboost"}:
+            if state.is_resting:
+                return False, RESTING_ITEM_MESSAGE
+            return True, ""
+        if item in ATTACK_ITEMS:
+            if not self.get_valid_steal_targets(pid):
+                return False, "No eligible targets available right now."
+            return True, ""
+        return False, f"Unknown item: {item}"
 
     def on_guess(self, ctx: GuessContext) -> list[str]:
         pid = str(ctx.player_id)
-        messages = []
+        messages: list[str] = []
         pending_multiplier = 0.0
         if ctx.is_correct and ctx.points_earned > 0:
             pending_multiplier = self.data_manager.get_pending_multiplier(pid)
@@ -286,15 +318,27 @@ class PowerUpManager(BaseManager):
         if transition.consume_pending_rest_multiplier:
             self.data_manager.clear_pending_multiplier(pid)
 
-        if transition.jinx_transfer > 0:
-            self.player_manager.update_score(pid, -transition.jinx_transfer)
+        if transition.freebie_bonus > 0:
+            self.player_manager.update_score(pid, transition.freebie_bonus)
+            messages.append(
+                f"{self.emoji_freebie} Freebie! (+{transition.freebie_bonus})"
+            )
+
+        if transition.item_boost_bonus > 0:
+            self.player_manager.update_score(pid, transition.item_boost_bonus)
+            messages.append(
+                f"{self.emoji_boost} Item Boost! (+{transition.item_boost_bonus})"
+            )
+
+        if transition.attack_transfer > 0 and transition.attack_attacker_id:
+            self.player_manager.update_score(pid, -transition.attack_transfer)
             self.player_manager.update_score(
-                transition.jinx_attacker_id, transition.jinx_transfer
+                transition.attack_attacker_id, transition.attack_transfer
             )
 
         if ctx.is_correct:
             ctx.points_earned = transition.points_earned
-            msg = self._format_jinx_resolution_message(pid, transition)
+            msg = self._format_forward_attack_message(pid, transition)
             if msg:
                 messages.append(msg)
 
@@ -317,13 +361,7 @@ class PowerUpManager(BaseManager):
         return result.transition
 
     def _rest_rank_fraction(self, player_id: str) -> float:
-        """Return 0.0 (1st) to 1.0 (last) for the player's current standing.
-
-        Uses season scores when a season is active, else all-time scores, like
-        RolesGameMode. Ties share the better rank. A player missing from the
-        standings (inactive or no season row) is ranked by their own score
-        (all-time) or 0 (season).
-        """
+        """Return 0.0 (1st) to 1.0 (last) for the player's current standing."""
         scores = None
         absent_score = 0
         if self.config.is_seasons_enabled():
@@ -355,9 +393,7 @@ class PowerUpManager(BaseManager):
         prev_streak_keepers: set[str] | None = None,
         apply_streak_resets: bool = True,
         apply_crowd_wisdom: bool = True,
-        apply_insure_bonus: bool = True,
         already_awarded_crowd_wisdom: set[str] | None = None,
-        already_awarded_insure: set[str] | None = None,
         apply_shield_bonus: bool = True,
         already_awarded_shield: set[str] | None = None,
         apply_freebie_bonus: bool = True,
@@ -370,9 +406,7 @@ class PowerUpManager(BaseManager):
             prev_streak_keepers=prev_streak_keepers,
             apply_streak_resets=apply_streak_resets,
             apply_crowd_wisdom=apply_crowd_wisdom,
-            apply_insure_bonus=apply_insure_bonus,
             already_awarded_crowd_wisdom=already_awarded_crowd_wisdom,
-            already_awarded_insure=already_awarded_insure,
             apply_shield_bonus=apply_shield_bonus,
             already_awarded_shield=already_awarded_shield,
             apply_freebie_bonus=apply_freebie_bonus,
@@ -397,400 +431,256 @@ class PowerUpManager(BaseManager):
             current_player_state.__dict__.clear()
             current_player_state.__dict__.update(next_player_state.__dict__)
 
-    def _jinx_share_pct(self, target_id: str) -> str:
-        """Jinx share against this target as a percentage (insurance halves it)."""
-        target_state = self._get_daily_state(target_id)
-        ratio = (
-            self.reducer.insured_jinx_share_ratio
-            if target_state.is_insured
-            else self.jinx_share_ratio
-        )
+    def _attack_pct_str(self, attack_type: str | None) -> str:
+        ratio = self.reducer._attack_ratio(attack_type or "")
         return f"{ratio * 100:g}"
 
-    def _format_jinx_resolution_message(self, player_id: str, transition) -> str:
-        """Format the public result of a shared jinx resolution."""
-        attacker_id = transition.jinx_attacker_id
-        if not attacker_id or transition.jinx_transfer <= 0:
+    def _format_forward_attack_message(self, player_id: str, transition) -> str:
+        """Format the public result of a forward Mystery Box attack resolving on Solve."""
+        attacker_id = transition.attack_attacker_id
+        attack_type = transition.attack_type
+        if not attacker_id or not attack_type:
             return ""
+        emoji = self.item_emoji(attack_type)
+        label = self.item_label(attack_type)
+        if transition.attack_deflected:
+            return (
+                f"{self.emoji_shield} <@{player_id}>'s Shield deflected "
+                f"<@{attacker_id}>'s **{label}**!"
+            )
+        if transition.attack_transfer <= 0:
+            return ""
+        pct = self._attack_pct_str(attack_type)
+        if transition.attack_pierced_shield:
+            return (
+                f"{emoji} <@{attacker_id}>'s **{label}** pierced "
+                f"<@{player_id}>'s Shield! Stole {transition.attack_transfer} pts "
+                f"({pct}%)."
+            )
         return (
-            f"{self.emoji_jinxed} <@{attacker_id}>'s Jinx pays off! "
-            f"Siphoned {transition.jinx_transfer} pts "
-            f"({self._jinx_share_pct(player_id)}%) from <@{player_id}>."
+            f"{emoji} <@{attacker_id}>'s **{label}** pays off! "
+            f"Stole {transition.attack_transfer} pts ({pct}%) from <@{player_id}>."
         )
 
     @staticmethod
-    def _raise_for_rejected_powerup(transition, target_id: str) -> None:
+    def _raise_for_rejected_powerup(transition, target_id: str | None = None) -> None:
         """Raise a player-facing error for a rejected shared power-up transition."""
-        if transition.rejection_reason == "retaliation_blocked":
-            raise PowerUpError(
-                f"You can't retaliate against <@{target_id}> today after being attacked!"
-            )
-        if transition.rejection_reason == "insurance_fraud":
-            raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
-        if transition.rejection_reason == "already_resting":
-            raise PowerUpError(RESTING_INSURE_MESSAGE)
-
-    def _has_pending_overnight_attack(self, attacker_id: str, victim_id: str) -> bool:
-        """Return whether attacker_id has an unapplied overnight attack on victim_id."""
-        return any(
-            row["user_id"] == attacker_id
-            and row["target_user_id"] == victim_id
-            and row["powerup_type"] == "jinx_preload"
-            for row in self.data_manager.get_pending_powerups()
-        )
-
-    @serialize_game_action
-    @_transactional_powerup_action
-    def hydrate_pending_powerups(self, question_id: int):
-        """
-        Applies overnight pre-loaded powerups to the current day's daily_state.
-        Called at the start of a new question day before the question is announced.
-        Streak costs for jinx_preload and insure_preload are re-validated and
-        deducted here at hydration; invalid or conflicting preload rows are
-        logged and discarded so question setup never aborts.
-        """
-        if not isinstance(question_id, int) or question_id <= 0:
-            logging.warning(
-                "hydrate_pending_powerups called with invalid question_id=%r; skipping.",
-                question_id,
-            )
+        reason = transition.rejection_reason
+        if not reason:
             return
-        pending = self.data_manager.get_pending_powerups()
-        for row in pending:
-            usage_id = row["id"]
-            attacker_id = row["user_id"]
-            target_id = row["target_user_id"]
-            ptype = row["powerup_type"]
-
-            player = self.player_manager.get_player(attacker_id)
-            if not player:
-                logging.warning(
-                    "[Hydration] Dropping overnight %s for unknown player %s.",
-                    ptype,
-                    attacker_id,
-                )
-                self.data_manager.delete_pending_powerup(usage_id)
-                continue
-
-            if self._get_daily_state(attacker_id).attack_powerup_used_today:
-                logging.warning(
-                    "[Hydration] Dropping duplicate overnight %s for %s.",
-                    ptype,
-                    attacker_id,
-                )
-                self.data_manager.delete_pending_powerup(usage_id)
-                continue
-
-            initial_streak = player.answer_streak
-
-            if ptype == "jinx_preload":
-                target = (
-                    self.player_manager.get_player(target_id) if target_id else None
-                )
-                if not target or attacker_id == target_id:
-                    logging.warning(
-                        "[Hydration] Dropping overnight jinx for %s -> %s: invalid target.",
-                        attacker_id,
-                        target_id,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                if self._get_daily_state(target_id).jinxed_by:
-                    logging.warning(
-                        "[Hydration] Dropping overnight jinx for %s -> %s: target already jinxed.",
-                        attacker_id,
-                        target_id,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                if initial_streak < self.reducer.jinx_streak_cost:
-                    logging.warning(
-                        "[Hydration] Dropping overnight jinx for %s: streak %d < %d.",
-                        attacker_id,
-                        initial_streak,
-                        self.reducer.jinx_streak_cost,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-
-                transition = self._reduce_powerup(
-                    PowerUpEvent(
-                        timestamp=None,
-                        user_id=attacker_id,
-                        powerup_type=ptype,
-                        target_user_id=target_id,
-                    ),
-                    initial_streak=initial_streak,
-                )
-                if transition.rejection_reason:
-                    logging.warning(
-                        "[Hydration] Dropping overnight jinx for %s -> %s: %s",
-                        attacker_id,
-                        target_id,
-                        transition.rejection_reason,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                self.data_manager.promote_pending_powerup(usage_id, question_id)
-                if transition.streak_deducted > 0:
-                    self.player_manager.set_streak(
-                        attacker_id, initial_streak - transition.streak_deducted
-                    )
-                logging.info(
-                    "[Hydration] Overnight jinx applied: %s \u2192 %s (-%d streak)",
-                    attacker_id,
-                    target_id,
-                    transition.streak_deducted,
-                )
-            elif ptype == "insure_preload":
-                if initial_streak < self.reducer.insure_streak_cost:
-                    logging.warning(
-                        "[Hydration] Dropping overnight insure for %s: streak %d < %d.",
-                        attacker_id,
-                        initial_streak,
-                        self.reducer.insure_streak_cost,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                transition = self._reduce_powerup(
-                    PowerUpEvent(
-                        timestamp=None, user_id=attacker_id, powerup_type=ptype
-                    ),
-                    initial_streak=initial_streak,
-                )
-                if transition.rejection_reason:
-                    logging.warning(
-                        "[Hydration] Dropping overnight insure for %s: %s",
-                        attacker_id,
-                        transition.rejection_reason,
-                    )
-                    self.data_manager.delete_pending_powerup(usage_id)
-                    continue
-                self.data_manager.promote_pending_powerup(usage_id, question_id)
-                if transition.streak_deducted > 0:
-                    self.player_manager.set_streak(
-                        attacker_id, initial_streak - transition.streak_deducted
-                    )
-                logging.info(
-                    "[Hydration] Overnight insure applied: %s (-%d streak)",
-                    attacker_id,
-                    transition.streak_deducted,
-                )
+        if reason == "already_resting":
+            raise PowerUpError(RESTING_ITEM_MESSAGE)
+        if reason == "shield_fraud":
+            raise PowerUpError(SHIELD_FRAUD_MESSAGE)
+        if reason == "already_protected":
+            raise PowerUpError(ALREADY_PROTECTED_MESSAGE)
+        if reason == "invalid_target":
+            raise PowerUpError("You cannot target yourself or an invalid player.")
+        if reason == "target_resting":
+            raise PowerUpError(
+                f"<@{target_id}> is resting today — you can't attack a resting player!"
+            )
+        if reason == "target_already_attacked":
+            raise PowerUpError(f"<@{target_id}> has already been targeted today!")
+        if reason == "already_answered":
+            raise PowerUpError(
+                "You have already answered correctly today. You cannot rest."
+            )
+        raise PowerUpError(f"Power-up could not be used ({reason}).")
 
     @serialize_game_action
     @_transactional_powerup_action
-    def jinx(self, attacker_id: str, target_id: str, question_id: int = None) -> str:
-        """
-        Jinx another player: pay streak days to siphon a share of their points.
-
-        The streak cost is persisted immediately for daytime jinxes. An overnight
-        pre-load (question_id is None) is queued and its cost is paid at hydration.
-        If the target already answered, the share transfers immediately; otherwise
-        it transfers when they answer. A jinx on a target who never solves refunds
-        part of the cost at end of day.
-        """
-        attacker = self.player_manager.get_player(attacker_id)
-        target = self.player_manager.get_player(target_id)
-
-        if not attacker or not target:
-            raise PowerUpError("Invalid player(s).")
-
-        if attacker_id == target_id:
-            raise PowerUpError("You cannot target yourself.")
-
-        jinx_cost = self.reducer.jinx_streak_cost
-        current_streak = attacker.answer_streak
-
-        def require_streak() -> None:
-            if current_streak < jinx_cost:
-                raise PowerUpError(
-                    f"Jinx costs {jinx_cost} streak days, but your streak is "
-                    f"{current_streak}."
-                )
-
+    def use_active_item(
+        self,
+        player_id: str,
+        question_id: int | None,
+        target_id: str | None = None,
+        rng=None,
+    ) -> PowerUpOutcome:
+        """Consume and activate Slot 1 of the player's Mystery Box item bank."""
         if question_id is None:
-            # --- Overnight pre-load path ---
-            if self.data_manager.get_pending_powerup(attacker_id):
-                raise PowerUpError(OVERLOAD_QUEUED_MESSAGE)
-            if self.data_manager.get_pending_powerup_for_target(
-                target_id, "jinx_preload"
-            ):
-                raise PowerUpError(
-                    f"<@{target_id}> is already being targeted by a Jinx!"
-                )
-            if self._has_pending_overnight_attack(target_id, attacker_id):
-                raise PowerUpError(
-                    f"You can't retaliate against <@{target_id}> today after being attacked!"
-                )
-            require_streak()
+            raise PowerUpError("There is no active question right now.")
 
-            # Apply preload state immediately for retaliation blocking logic.
-            # The streak cost is paid at hydration, not now.
-            transition = self._reduce_powerup(
-                PowerUpEvent(
-                    timestamp=None,
-                    user_id=attacker_id,
-                    powerup_type="jinx_preload",
-                    target_user_id=target_id,
-                ),
-                initial_streak=current_streak,
+        pid = str(player_id)
+        player = self.player_manager.get_player(pid)
+        if not player:
+            raise PowerUpError("Invalid player.")
+
+        bank = self.get_player_bank(pid)
+        if not bank:
+            raise PowerUpError("Your Mystery Box bank is empty.")
+
+        item = bank[0]
+        resolved_target_id: str | None = None
+        target_name = ""
+
+        if item == "steal":
+            if not target_id:
+                raise PowerUpError("Please select a target to steal from.")
+            resolved_target_id = str(target_id)
+            target_player = self.player_manager.get_player(resolved_target_id)
+            if not target_player:
+                raise PowerUpError("Invalid target player.")
+            target_name = target_player.name
+        elif item == "heist":
+            heist_target = self.resolve_heist_target(pid)
+            if not heist_target:
+                raise PowerUpError("No eligible targets available for Heist.")
+            resolved_target_id, target_name = heist_target
+        elif item == "pickpocket":
+            all_players = self.player_manager.get_all_players()
+            active_ids = self.data_manager.get_recent_active_player_ids(days=14)
+            resolved_target_id = self.reducer.pick_pickpocket_target(
+                self.daily_state,
+                pid,
+                all_players.keys(),
+                active_ids=active_ids,
+                rng=rng,
             )
-            self._raise_for_rejected_powerup(transition, target_id)
-            self.data_manager.log_powerup_usage(
-                attacker_id, "jinx_preload", target_id, None
-            )
-            share_pct = int(self.jinx_share_ratio * 100)
-            return (
-                f"{self.emoji_jinxed} Jinx queued for tomorrow! "
-                f"{target.name} won't know until it takes effect. "
-                f"You'll pay {jinx_cost} streak days and siphon {share_pct}% "
-                f"of their points."
-            )
-
-        # --- Daytime path ---
-        attacker_state = self._get_daily_state(attacker_id)
-        is_late_day = self._has_answered_today(attacker_id)
-        if attacker_state.attack_powerup_used_today:
-            raise PowerUpError(COMBAT_USED_MESSAGE)
-
-        target_state = self._get_daily_state(target_id)
-
-        if target_state.is_resting:
-            raise PowerUpError(
-                f"<@{target_id}> is resting today — you can't jinx a resting player!"
-            )
-
-        if target_state.jinxed_by:
-            raise PowerUpError(f"<@{target_id}> has already been jinxed!")
-
-        require_streak()
-
-        # The reducer expects the pre-answer streak; drop the +1 earned for answering.
-        engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
+            if not resolved_target_id:
+                raise PowerUpError("No eligible targets available for Pickpocket.")
+            target_name = all_players[resolved_target_id].name
 
         transition = self._reduce_powerup(
             PowerUpEvent(
                 timestamp=None,
-                user_id=attacker_id,
-                powerup_type="jinx",
-                target_user_id=target_id,
-            ),
-            initial_streak=engine_streak,
+                user_id=pid,
+                powerup_type=item,
+                target_user_id=resolved_target_id,
+            )
         )
-        self._raise_for_rejected_powerup(transition, target_id)
-        self.data_manager.log_powerup_usage(attacker_id, "jinx", target_id, question_id)
+        self._raise_for_rejected_powerup(transition, resolved_target_id)
 
-        deducted = transition.streak_deducted
-        transferred = transition.jinx_transfer
-        self.player_manager.set_streak(attacker_id, max(0, current_streak - deducted))
-        if transition.jinx_bonus_delta != 0:
-            self.player_manager.update_score(attacker_id, transition.jinx_bonus_delta)
-        if transferred > 0:
-            self.player_manager.update_score(target_id, -transferred)
-            self.player_manager.update_score(attacker_id, transferred)
+        # Pop Slot 1 and persist bank + event + score deltas in the same transaction.
+        self.player_manager.set_item_bank(pid, bank[1:])
+        self.data_manager.log_powerup_usage(pid, item, resolved_target_id, question_id)
 
-        cost_str = f"Paid {deducted} streak days."
-        share_pct = self._jinx_share_pct(target_id)
-        if self._get_daily_state(target_id).is_correct:
-            if transferred > 0:
-                return (
-                    f"<@{attacker_id}> {self.emoji_jinxed} <@{target_id}> already "
-                    f"answered! Siphoned {transferred} pts ({share_pct}%). {cost_str}"
-                )
-            return (
-                f"<@{attacker_id}> {self.emoji_jinxed} Jinx landed on "
-                f"<@{target_id}>, but they had no points to siphon. {cost_str}"
+        if transition.self_score_delta != 0:
+            self.player_manager.update_score(pid, transition.self_score_delta)
+        if transition.attack_transfer > 0 and resolved_target_id:
+            self.player_manager.update_score(
+                resolved_target_id, -transition.attack_transfer
+            )
+            self.player_manager.update_score(pid, transition.attack_transfer)
+
+        return self._format_item_outcome(
+            pid, item, resolved_target_id, target_name, transition
+        )
+
+    def _format_item_outcome(
+        self,
+        player_id: str,
+        item: str,
+        target_id: str | None,
+        target_name: str,
+        transition,
+    ) -> PowerUpOutcome:
+        emoji = self.item_emoji(item)
+        label = self.item_label(item)
+        player_state = self._get_daily_state(player_id)
+
+        if item == "freebie":
+            return PowerUpOutcome(
+                f"{emoji} **{label}** activated! You'll receive "
+                f"+{self.reducer.freebie_bonus} pts when you solve/rest today "
+                f"(or silently at end of day).",
+                public=False,
             )
 
-        return (
-            f"{self.emoji_jinxed} Jinx set on {target.name}! "
-            f"You'll siphon {share_pct}% of their points if they answer. "
-            f"{cost_str} Get {self.reducer.jinx_whiff_refund} back if they "
-            f"don't solve it."
+        if item == "shield":
+            return PowerUpOutcome(
+                f"{emoji} **{label}** activated! Blocks Pickpocket & Steal today "
+                f"(Heist pierces). Solve unattacked for "
+                f"+{self.reducer.shield_unattacked_bonus} pts at end of day.",
+                public=False,
+            )
+
+        if item in {"boost", "superboost"}:
+            mult = (
+                self.reducer.superboost_multiplier
+                if item == "superboost"
+                else self.reducer.boost_multiplier
+            )
+            pct = f"{mult * 100:g}"
+            if player_state.is_correct:
+                extra = (
+                    f" {self.emoji_shield} Unpierceable Shield active!"
+                    if item == "superboost" and player_state.shield_tier >= 2
+                    else ""
+                )
+                return PowerUpOutcome(
+                    f"{emoji} <@{player_id}> popped **{label}**! "
+                    f"(+{transition.self_score_delta} pts){extra}",
+                    public=True,
+                )
+            shield_note = (
+                f" Also grants {self.emoji_shield} unpierceable Shield (blocks Heist)."
+                if item == "superboost"
+                else ""
+            )
+            return PowerUpOutcome(
+                f"{emoji} **{label}** activated! +{pct}% on your ordinary points "
+                f"when you solve today.{shield_note}",
+                public=False,
+            )
+
+        # Attack items (pickpocket, steal, heist)
+        pct = self._attack_pct_str(item)
+        target_state = self._get_daily_state(target_id) if target_id else None
+        if target_state and target_state.is_correct:
+            if transition.attack_deflected:
+                return PowerUpOutcome(
+                    f"{self.emoji_shield} <@{player_id}>'s **{label}** bounced off "
+                    f"<@{target_id}>'s Shield!",
+                    public=True,
+                )
+            if transition.attack_transfer > 0:
+                if transition.attack_pierced_shield:
+                    return PowerUpOutcome(
+                        f"{emoji} <@{player_id}>'s **{label}** pierced "
+                        f"<@{target_id}>'s Shield! Stole "
+                        f"{transition.attack_transfer} pts ({pct}%).",
+                        public=True,
+                    )
+                return PowerUpOutcome(
+                    f"{emoji} <@{player_id}>'s **{label}** landed on "
+                    f"<@{target_id}>! Stole {transition.attack_transfer} pts ({pct}%).",
+                    public=True,
+                )
+            return PowerUpOutcome(
+                f"{emoji} <@{player_id}>'s **{label}** landed on <@{target_id}>, "
+                f"but they had no points to steal.",
+                public=True,
+            )
+
+        return PowerUpOutcome(
+            f"{emoji} **{label}** set on {target_name}! You'll steal {pct}% of "
+            f"their ordinary points if they solve today.",
+            public=False,
         )
 
     @serialize_game_action
     @_transactional_powerup_action
-    def insure(self, player_id: str, question_id: int = None) -> str:
-        """
-        Buy insurance: pay streak days now for protection settled at end of day.
-
-        If jinxed, the jinx's share is reduced (applied when the jinx resolves).
-        If never jinxed and the player solves today's question, they earn a flat
-        bonus at end of day. Insurance can't be bought once a jinx has already
-        landed on the player publicly ("insurance fraud", i.e. they have been
-        jinxed and have answered correctly). An overnight pre-load
-        (question_id is None) is queued and its cost is paid at hydration.
-        """
-        player = self.player_manager.get_player(player_id)
-        if not player:
+    def discard_active_item(
+        self, player_id: str, question_id: int | None
+    ) -> PowerUpOutcome:
+        """Discard Slot 1 of the player's Mystery Box item bank."""
+        pid = str(player_id)
+        if not self.player_manager.get_player(pid):
             raise PowerUpError("Invalid player.")
+        bank = self.get_player_bank(pid)
+        if not bank:
+            raise PowerUpError("Your Mystery Box bank is empty.")
 
-        cost = self.reducer.insure_streak_cost
-        current_streak = player.answer_streak
-        mitigation_pct = f"{self.reducer.insure_jinx_mitigation * 100:g}"
-        bonus = self.reducer.insure_unattacked_bonus
-        summary = (
-            f"If you're jinxed, the theft is reduced by {mitigation_pct}%. "
-            f"If not and you solve today's question, +{bonus} pts at end of day."
+        discarded = bank[0]
+        self.player_manager.set_item_bank(pid, bank[1:])
+        self.data_manager.log_powerup_usage(
+            pid, f"discard:{discarded}", None, question_id
         )
-
-        def require_streak() -> None:
-            if current_streak < cost:
-                raise PowerUpError(
-                    f"Insure costs {cost} streak day(s), but your streak is "
-                    f"{current_streak}."
-                )
-
-        if question_id is None:
-            # --- Overnight pre-load path ---
-            if self.data_manager.get_pending_powerup(player_id):
-                raise PowerUpError(OVERLOAD_QUEUED_MESSAGE)
-            require_streak()
-
-            transition = self._reduce_powerup(
-                PowerUpEvent(
-                    timestamp=None, user_id=player_id, powerup_type="insure_preload"
-                ),
-                initial_streak=current_streak,
-            )
-            self._raise_for_rejected_powerup(transition, player_id)
-            self.data_manager.log_powerup_usage(player_id, "insure_preload", None, None)
-            return (
-                f"{self.emoji_insured} Insurance queued for tomorrow! "
-                f"You'll pay {cost} streak day(s) when the question drops. "
-                f"{summary}"
-            )
-
-        # --- Daytime path ---
-        state = self._get_daily_state(player_id)
-        if state.attack_powerup_used_today:
-            raise PowerUpError(COMBAT_USED_MESSAGE)
-        if self.reducer.is_insurance_fraud(self.daily_state, player_id):
-            raise PowerUpError(INSURANCE_FRAUD_MESSAGE)
-        if state.is_resting:
-            raise PowerUpError(RESTING_INSURE_MESSAGE)
-        require_streak()
-
-        is_late_day = self._has_answered_today(player_id)
-        # The reducer expects the pre-answer streak; drop the +1 earned for answering.
-        engine_streak = max(0, current_streak - 1) if is_late_day else current_streak
-
-        transition = self._reduce_powerup(
-            PowerUpEvent(timestamp=None, user_id=player_id, powerup_type="insure"),
-            initial_streak=engine_streak,
-        )
-        self._raise_for_rejected_powerup(transition, player_id)
-        self.data_manager.log_powerup_usage(player_id, "insure", None, question_id)
-
-        deducted = transition.streak_deducted
-        self.player_manager.set_streak(player_id, max(0, current_streak - deducted))
-        if transition.insure_bonus_delta != 0:
-            self.player_manager.update_score(player_id, transition.insure_bonus_delta)
-
-        return (
-            f"{self.emoji_insured} You're insured! Paid {deducted} streak day(s). "
-            f"{summary}"
+        return PowerUpOutcome(
+            f"🗑️ Discarded {self.item_emoji(discarded)} "
+            f"**{self.item_label(discarded)}** from Slot 1.",
+            public=False,
         )
 
     @serialize_game_action
@@ -803,139 +693,107 @@ class PowerUpManager(BaseManager):
         a frozen streak and a rank-scaled multiplier on their next earned score
         (lower-ranked players get a larger boost).
 
-        Args:
-            player_id: The player resting.
-            question_id: Today's active daily question ID.
-            question_answer: The correct answer (disclosed privately).
-
         Returns:
-            (public_msg, private_msg) — caller sends both.
+            (public_msg, private_msg) — wrapped in RestOutcome by decorator.
         """
         if question_id is None:
             raise PowerUpError("There is no active question right now.")
 
-        player = self.player_manager.get_player(player_id)
+        pid = str(player_id)
+        player = self.player_manager.get_player(pid)
         if not player:
             raise PowerUpError("Invalid player.")
 
-        # Must not have already answered correctly today
-        if self._has_answered_today(player_id):
+        if self._has_answered_today(pid):
             raise PowerUpError(
                 "You have already answered correctly today. You cannot rest."
             )
 
-        state = self._get_daily_state(player_id)
+        state = self._get_daily_state(pid)
         if state.is_resting:
             raise PowerUpError("You are already resting today.")
 
         transition = self._reduce_powerup(
             PowerUpEvent(
                 timestamp=None,
-                user_id=player_id,
+                user_id=pid,
                 powerup_type="rest",
             ),
-            rest_rank_fraction=self._rest_rank_fraction(player_id),
+            rest_rank_fraction=self._rest_rank_fraction(pid),
         )
-        whiffed_jinx_id = transition.whiffed_jinx_id
-        self.data_manager.log_powerup_usage(player_id, "rest", None, question_id)
+        self.data_manager.log_powerup_usage(pid, "rest", None, question_id)
 
-        # Increment pending rest multiplier (stacking)
+        if transition.self_score_delta > 0:
+            self.player_manager.update_score(pid, transition.self_score_delta)
+
         self.data_manager.increment_pending_multiplier(
-            player_id, transition.pending_rest_multiplier_increment
+            pid, transition.pending_rest_multiplier_increment
         )
-        pending_mult = self.data_manager.get_pending_multiplier(player_id)
+        pending_mult = self.data_manager.get_pending_multiplier(pid)
         multiplier_display = 1.0 + pending_mult
 
         current_season = self.data_manager.get_current_season()
         if current_season:
             self.data_manager.initialize_player_season_score(
-                player_id, current_season.season_id
+                pid, current_season.season_id
             )
 
-        whiff_parts = []
-        if whiffed_jinx_id:
-            whiff_parts.append(
-                f"{self.emoji_jinxed} <@{whiffed_jinx_id}>'s Jinx had no effect — <@{player_id}> is resting!"
-            )
-
-        public_parts = [
-            f"{self.emoji_rest} <@{player_id}> is resting today. "
+        rest_line = (
+            f"{self.emoji_rest} <@{pid}> is resting today. "
             f"Streak frozen. ×{multiplier_display:.2f} bonus on next correct answer."
-        ]
-        public_parts.extend(whiff_parts)
+        )
+        if transition.self_score_delta > 0:
+            rest_line += (
+                f" ({self.emoji_freebie} +{transition.self_score_delta} Freebie)"
+            )
+
+        public_parts = [rest_line]
+        if transition.whiffed_attack_from:
+            attack_label = self.item_label(transition.whiffed_attack_type)
+            public_parts.append(
+                f"{self.emoji_whiff} <@{transition.whiffed_attack_from}>'s "
+                f"{attack_label} whiffed — <@{pid}> is resting!"
+            )
         public_msg = "\n".join(public_parts)
 
         private_msg = (
-            f"{self.emoji_rest} You're resting today. The answer was: **{question_answer}**\n"
+            f"{self.emoji_rest} You're resting today. The answer was: "
+            f"**{question_answer}**\n"
             "Your streak is frozen (not reset). "
-            f"You'll earn a **×{multiplier_display:.2f} multiplier** on your base + bonuses the next day you answer correctly."
+            f"You'll earn a **×{multiplier_display:.2f} multiplier** on your "
+            "base + bonuses the next day you answer correctly."
         )
 
         return public_msg, private_msg
 
-    def get_valid_jinx_targets(
-        self, attacker_id: str, question_id: int = None
-    ) -> list[tuple[str, str]]:
-        """
-        Get a list of valid players who can be jinxed by the attacker.
-
-        Returns a list of (player_id, player_name) tuples for eligible targets,
-        sorted by score descending (highest score/top-ranked player first).
-
-        Filters out:
-        - The attacker themselves
-        - Players already jinxed
-        - Resting players
-        - Players the attacker has been attacked by (retaliation block)
-
-        Args:
-            attacker_id: The player attempting to jinx
-            question_id: The active question ID (used for preload checks)
-
-        Returns:
-            List of (player_id, player_name) tuples sorted by score descending
-        """
+    def settle_mystery_boxes(
+        self,
+        streak_resets,
+        daily_question_id: int,
+        rng=None,
+    ) -> MysteryBoxSettlement:
+        """Persist the 8:00 PM 3-step Mystery Box settlement inside the caller's tx."""
         all_players = self.player_manager.get_all_players()
-        pending_jinxed_targets: set[str] = set()
-        pending_attackers_of_me: set[str] = set()
-        if question_id is None:
-            for row in self.data_manager.get_pending_powerups():
-                if row["powerup_type"] == "jinx_preload" and row["target_user_id"]:
-                    pending_jinxed_targets.add(str(row["target_user_id"]))
-                    if str(row["target_user_id"]) == str(attacker_id):
-                        pending_attackers_of_me.add(str(row["user_id"]))
+        banks = self.data_manager.get_all_item_banks()
+        scores = self._standings_scores(all_players)
+        already_granted = self.data_manager.get_item_grant_user_ids(daily_question_id)
 
-        valid_targets = []
+        settlement = self.reducer.settle_mystery_boxes(
+            banks,
+            self.daily_state,
+            streak_resets=streak_resets,
+            standings_scores=scores,
+            already_granted=already_granted,
+            rng=rng,
+        )
 
-        for player_id, player_obj in all_players.items():
-            # Skip self
-            if player_id == attacker_id:
-                continue
+        for pid, new_bank in settlement.item_banks.items():
+            if new_bank != banks.get(pid, []):
+                self.player_manager.set_item_bank(pid, new_bank)
 
-            target_state = self._get_daily_state(player_id)
+        for pid, item in settlement.granted_items.items():
+            self.data_manager.log_powerup_usage(
+                pid, f"item_grant:{item}", None, daily_question_id
+            )
 
-            # Skip already jinxed players (in-memory or persisted overnight preload)
-            if target_state.jinxed_by or player_id in pending_jinxed_targets:
-                continue
-
-            # Skip resting players
-            if target_state.is_resting:
-                continue
-
-            # Skip if attacker has been attacked by target (retaliation block)
-            if (
-                self.reducer.is_retaliation_blocked(
-                    self.daily_state, attacker_id, player_id
-                )
-                or player_id in pending_attackers_of_me
-            ):
-                continue
-
-            # Add to valid targets (include score for sorting)
-            valid_targets.append((player_id, player_obj.name, player_obj.season_score))
-
-        # Sort by score descending (highest score first = top ranked)
-        valid_targets.sort(key=lambda x: x[2], reverse=True)
-
-        # Return just (player_id, player_name) tuples without the score
-        return [(pid, name) for pid, name, _ in valid_targets]
+        return settlement

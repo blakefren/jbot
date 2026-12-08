@@ -108,47 +108,28 @@ class TestGameRunnerRestore(unittest.TestCase):
 
         self.assertEqual(self.game_runner.managers["powerup"].daily_state, {})
 
-    def test_restore_game_state_uses_snapshot_for_jinx_preload(self):
-        """
-        Regression: after a bot restart, restore_game_state must use the pre-hydration
-        snapshot (not current players) so that jinx_preload events are replayed with the
-        original streak.
-        """
-        jinx_streak_cost = 2
-        attacker_id, target_id = "attacker", "target"
-        for player_id, name, streak in (
-            (attacker_id, "Attacker", jinx_streak_cost),
-            (target_id, "Target", 5),
-        ):
-            self.data_manager.create_player(player_id, name)
-            self.data_manager.update_lifetime_stats(
-                player_id, score=1000, answer_streak=streak
-            )
-        # New day so the snapshot (pre-hydration) holds the original streaks.
-        self.db.execute_update("UPDATE daily_questions SET sent_at = '2000-01-01'")
-        question = Question(question="Q2", answer="Alpha", category="C", clue_value=100)
-        self.daily_question_id = self.data_manager.log_daily_question(question)
-        self.game_runner.daily_q = question
-        self.game_runner.daily_question_id = self.daily_question_id
+    def test_restore_game_state_replays_mystery_box_events(self):
+        """After a restart, restore_game_state replays Mystery Box events into daily_state."""
+        self._powerup("p1", "shield", None, "2023-01-01 09:00:00")
+        self._powerup("p1", "boost", None, "2023-01-01 09:05:00")
+        self._powerup("p1", "freebie", None, "2023-01-01 09:10:00")
+        self._powerup("p2", "steal", "p1", "2023-01-01 09:15:00")
+        self._guess("p1", "Alpha", "2023-01-01 10:05:00", is_correct=True)
 
-        # Overnight jinx queued, then hydrated at the start of the day.
-        self.data_manager.log_powerup_usage(
-            attacker_id, "jinx_preload", target_id, None
-        )
         pum = self.game_runner.managers["powerup"]
-        pum.hydrate_pending_powerups(self.daily_question_id)
-        self.assertEqual(self.player_manager.get_player(attacker_id).answer_streak, 0)
-        self._guess(target_id, "Alpha", "2023-01-01 10:05:00", is_correct=True)
-
-        # Simulate the restart: transient state is gone, only the DB remains.
         pum.reset_daily_state()
         self.game_runner.restore_game_state()
 
-        attacker_state = pum.daily_state.get(attacker_id)
-        self.assertIsNotNone(attacker_state, "Attacker state should be in daily_state")
-        self.assertEqual(attacker_state.jinx_target, target_id)
-        self.assertTrue(attacker_state.attack_powerup_used_today)
-        self.assertEqual(attacker_state.streak_delta, -jinx_streak_cost)
+        p1_state = pum.daily_state["p1"]
+        p2_state = pum.daily_state["p2"]
+        self.assertTrue(p1_state.is_correct)
+        self.assertEqual(p1_state.shield_tier, 1)
+        self.assertEqual(p1_state.freebie_count, 1)
+        self.assertAlmostEqual(p1_state.item_multiplier, 0.25)
+        # Steal was deflected by p1's Tier-1 Shield
+        self.assertEqual(p1_state.incoming_attack_from, "p2")
+        self.assertEqual(p2_state.score_stolen, 0)
+        self.assertEqual(p2_state.outgoing_targets, ["p1"])
 
     def test_fetch_daily_events_parsing(self):
         """Test that _fetch_daily_events correctly parses DB records into Event objects."""

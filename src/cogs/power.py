@@ -1,6 +1,4 @@
-import discord
 from discord.ext import commands
-from src.core.powerup import PowerUpError
 
 
 class Power(commands.Cog):
@@ -15,47 +13,6 @@ class Power(commands.Cog):
 
     def _get_manager(self):
         return self.bot.game.managers.get("powerup")
-
-    @power.command(
-        name="jinx",
-        description="Pay 2 streak days to siphon 25% of a player's points.",
-    )
-    async def jinx(self, ctx: commands.Context, target: discord.Member):
-        manager = self._get_manager()
-        if manager:
-            try:
-                target_id = str(target.id)
-                result = manager.jinx(
-                    str(ctx.author.id), target_id, self.bot.game.daily_question_id
-                )
-                await self.bot.send_message(
-                    result,
-                    interaction=ctx.interaction,
-                    ephemeral=not getattr(result, "public", False),
-                )
-            except PowerUpError as e:
-                await self.bot.send_message(
-                    str(e), interaction=ctx.interaction, ephemeral=True
-                )
-
-    @power.command(
-        name="insure",
-        description="Pay 1 streak day: halve a jinx on you, or +15 pts if untouched.",
-    )
-    async def insure(self, ctx: commands.Context):
-        manager = self._get_manager()
-        if manager:
-            try:
-                result = manager.insure(
-                    str(ctx.author.id), self.bot.game.daily_question_id
-                )
-                await self.bot.send_message(
-                    result, interaction=ctx.interaction, ephemeral=True
-                )
-            except PowerUpError as e:
-                await self.bot.send_message(
-                    str(e), interaction=ctx.interaction, ephemeral=True
-                )
 
     @power.command(
         name="rest",

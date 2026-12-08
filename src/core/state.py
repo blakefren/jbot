@@ -28,19 +28,3 @@ class DailyPlayerState:
     incoming_attack_from: str | None = None
     incoming_attack_type: str | None = None
     outgoing_targets: list[str] = field(default_factory=list)
-
-    # Legacy fields retained through Phase 1; removed in Phase 2
-    is_insured: bool = False  # Insure used today; halves incoming jinx, else +bonus
-    jinxed_by: str | None = None  # User ID
-    attacked_by: set[str] = field(
-        default_factory=set
-    )  # User IDs that have attacked this player today (for retaliation blocking)
-    jinx_target: str | None = None  # User ID jinxed today; stays set for the whole day
-
-    @property
-    def attack_powerup_used_today(self) -> bool:
-        """
-        Determines if the daily combat power-up (jinx or insure) was used.
-        Rest is tracked separately and does not count here.
-        """
-        return self.is_insured or self.jinx_target is not None

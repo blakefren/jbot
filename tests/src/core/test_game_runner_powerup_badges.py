@@ -12,11 +12,17 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
     def setUp(self):
         self.config = MagicMock()
         self.defaults = {
-            "JBOT_EMOJI_JINXED": "🥶",
-            "JBOT_EMOJI_JINX_WHIFF": "💨",
             "JBOT_EMOJI_REST": "😴",
-            "JBOT_EMOJI_INSURED": "🛡️",
-            "JBOT_EMOJI_INSURE_PAYOUT": "💰",
+            "JBOT_EMOJI_REST_WAKEUP": "⏰",
+            "JBOT_EMOJI_FREEBIE": "🪙",
+            "JBOT_EMOJI_SHIELD": "🛡️",
+            "JBOT_EMOJI_SHIELD_PAYOUT": "💰",
+            "JBOT_EMOJI_PICKPOCKET": "🎲",
+            "JBOT_EMOJI_STEAL": "🥷",
+            "JBOT_EMOJI_HEIST": "👑",
+            "JBOT_EMOJI_WHIFF": "💨",
+            "JBOT_EMOJI_BOOST": "🚀",
+            "JBOT_EMOJI_SUPERBOOST": "🌟",
             "JBOT_EMOJI_STREAK": "🔥",
             "JBOT_EMOJI_FASTEST": "🥇",
             "JBOT_EMOJI_FIRST_TRY": "🎯",
@@ -69,38 +75,25 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
     def _player_line(leaderboard, player_name):
         return next(line for line in leaderboard.splitlines() if player_name in line)
 
-    def test_leaderboard_jinx_badges(self):
-        self._powerup("jinx", "p1", "p2")
+    def test_leaderboard_attack_badges(self):
+        self._powerup("steal", "p1", "p2")
+        self._powerup("heist", "p2", "p3")
+        self._powerup("pickpocket", "p3", "p1")
         self._guess("p1")
         self._guess("p2")
+        self._guess("p3")
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
-        self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
+        self.assertIn("🥷", self._player_line(leaderboard, "Player1"))
+        self.assertIn("🥷", self._player_line(leaderboard, "Player2"))
+        self.assertIn("👑", self._player_line(leaderboard, "Player2"))
+        self.assertIn("👑", self._player_line(leaderboard, "Player3"))
+        self.assertIn("🎲", self._player_line(leaderboard, "Player3"))
+        self.assertIn("🎲", self._player_line(leaderboard, "Player1"))
 
-    def test_leaderboard_jinx_late_badge(self):
-        self._powerup("jinx_late", "p1", "p2")
-        self._guess("p1")
-        self._guess("p2")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
-        self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
-
-    def test_leaderboard_jinx_preload_badge(self):
-        self._powerup("jinx_preload", "p1", "p2")
-        self._guess("p1")
-        self._guess("p2")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertIn("🥶", self._player_line(leaderboard, "Player1"))
-        self.assertIn("🥶", self._player_line(leaderboard, "Player2"))
-
-    def test_leaderboard_jinx_whiff_badge_when_target_misses(self):
-        self._powerup("jinx", "p1", "p2")
+    def test_leaderboard_attack_whiff_badge_when_target_misses(self):
+        self._powerup("steal", "p1", "p2")
         self._guess("p1")
         self._guess("p2", "wrong", correct=False)
 
@@ -109,50 +102,49 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         p1_line = self._player_line(leaderboard, "Player1")
         p2_line = self._player_line(leaderboard, "Player2")
         self.assertIn("💨", p1_line)
-        self.assertNotIn("🥶", p1_line)
-        self.assertNotIn("🥶", p2_line)
+        self.assertNotIn("🥷", p1_line)
+        self.assertNotIn("🥷", p2_line)
         self.assertNotIn("💨", p2_line)
 
-    def test_leaderboard_jinx_whiff_badge_when_target_rests(self):
-        self._powerup("jinx", "p1", "p2")
+    def test_leaderboard_attack_whiff_badge_when_target_rests(self):
+        self._powerup("heist", "p1", "p2")
         self._powerup("rest", "p2")
         self._guess("p1")
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
         self.assertIn("💨", self._player_line(leaderboard, "Player1"))
-        self.assertNotIn("🥶", self._player_line(leaderboard, "Player1"))
+        self.assertNotIn("👑", self._player_line(leaderboard, "Player1"))
         self.assertIn("😴", self._player_line(leaderboard, "Player2"))
-        self.assertNotIn("🥶", self._player_line(leaderboard, "Player2"))
+        self.assertNotIn("👑", self._player_line(leaderboard, "Player2"))
 
-    def test_leaderboard_rest_badge(self):
+    def test_leaderboard_rest_and_self_buff_badges(self):
         self._powerup("rest", "p1")
+        self._powerup("freebie", "p1")
+        self._powerup("boost", "p2")
+        self._powerup("superboost", "p3")
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("😴", self._player_line(leaderboard, "Player1"))
+        p1_line = self._player_line(leaderboard, "Player1")
+        self.assertIn("😴", p1_line)
+        self.assertIn("🪙", p1_line)
+        self.assertIn("🚀", self._player_line(leaderboard, "Player2"))
+        self.assertIn("🌟", self._player_line(leaderboard, "Player3"))
 
-    def test_leaderboard_insure_badge(self):
-        self._powerup("insure", "p1")
-        self._powerup("insure_preload", "p2")
-
-        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
-
-        self.assertIn("🛡️", self._player_line(leaderboard, "Player1"))
-        self.assertIn("🛡️", self._player_line(leaderboard, "Player2"))
-
-    def test_leaderboard_insure_payout_badge_replaces_shield(self):
-        self._powerup("insure", "p1")
-        self._powerup("insure_bonus", "p1")
-        self._powerup("insure_preload", "p2")
-        self._powerup("insure_bonus", "p2")
+    def test_leaderboard_shield_and_payout_badges(self):
+        self._powerup("shield", "p1")
+        self._powerup("shield", "p2")
+        self._powerup("shield_bonus", "p2")
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        for name in ("Player1", "Player2"):
-            line = self._player_line(leaderboard, name)
-            self.assertIn("💰", line)
-            self.assertNotIn("🛡️", line)
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        self.assertIn("🛡️", p1_line)
+        self.assertNotIn("💰", p1_line)
+        self.assertIn("💰", p2_line)
+        self.assertNotIn("🛡️", p2_line)
 
     def test_leaderboard_no_badges_if_not_show_daily_bonuses(self):
         self._powerup("rest", "p1")

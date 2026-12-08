@@ -17,12 +17,6 @@ from src.core.player_manager import PlayerManager
 
 
 def make_config(
-    jinx_share_ratio=0.25,
-    jinx_streak_cost=2,
-    jinx_whiff_refund=1,
-    insure_streak_cost=1,
-    insure_jinx_mitigation=0.5,
-    insure_unattacked_bonus=15,
     rest_multiplier=0.2,
     rest_multiplier_bottom=None,
     seasons_enabled=False,
@@ -43,12 +37,6 @@ def make_config(
     cfg.is_seasons_enabled.return_value = seasons_enabled
 
     values = {
-        "JBOT_JINX_SHARE_RATIO": str(jinx_share_ratio),
-        "JBOT_JINX_STREAK_COST": str(jinx_streak_cost),
-        "JBOT_JINX_WHIFF_REFUND": str(jinx_whiff_refund),
-        "JBOT_INSURE_STREAK_COST": str(insure_streak_cost),
-        "JBOT_INSURE_JINX_MITIGATION": str(insure_jinx_mitigation),
-        "JBOT_INSURE_UNATTACKED_BONUS": str(insure_unattacked_bonus),
         "JBOT_ITEM_BANK_CAPACITY": str(item_bank_capacity),
         "JBOT_FREEBIE_BONUS": str(freebie_bonus),
         "JBOT_SHIELD_UNATTACKED_BONUS": str(shield_unattacked_bonus),
@@ -76,9 +64,7 @@ def make_config(
         "JBOT_EMOJI_FIRST_TRY": "🎯",
         "JBOT_EMOJI_STREAK": "🔥",
         "JBOT_EMOJI_BEFORE_HINT": "🧠",
-        "JBOT_EMOJI_JINXED": "🥶",
         "JBOT_EMOJI_REST": "😴",
-        "JBOT_EMOJI_INSURED": "🛡️",
         "JBOT_EMOJI_REST_WAKEUP": "⏰",
         "JBOT_EMOJI_ITEM_BOX": "❓",
         "JBOT_EMOJI_FREEBIE": "🪙",
@@ -91,6 +77,8 @@ def make_config(
         "JBOT_EMOJI_BOOST": "🚀",
         "JBOT_EMOJI_SUPERBOOST": "🌟",
         "JBOT_AUTO_SKIP_TIME": "12:00",
+        "JBOT_RIDDLE_HISTORY_DAYS": "90",
+        "JBOT_QUESTION_RETRIES": "10",
     }
 
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)

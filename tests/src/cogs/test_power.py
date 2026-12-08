@@ -3,8 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from src.cogs.power import Power
-from src.core.events import PowerUpOutcome
-from src.core.powerup import COMBAT_USED_MESSAGE, INSURANCE_FRAUD_MESSAGE
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -26,10 +24,6 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.ctx.author.id = 123
         self.ctx.author.display_name = "Attacker"
 
-        self.target_member = MagicMock()
-        self.target_member.id = 456
-        self.target_member.display_name = "Target"
-
     def _usages(self):
         return [
             (row["user_id"], row["powerup_type"], row["target_user_id"])
@@ -37,37 +31,6 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
                 self.game.daily_question_id
             )
         ]
-
-    def _target_answers(self):
-        self.game.handle_guess(456, "Target", "4")
-
-    def _sent(self):
-        return self.bot.send_message.await_args
-
-    async def test_jinx_forward_is_ephemeral(self):
-        await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "jinx", "456")])
-        self.assertEqual(self.powerups.daily_state["456"].jinxed_by, "123")
-        self.bot.send_message.assert_awaited_once()
-        args, kwargs = self._sent()
-        self.assertIn("Jinx set on Target", args[0])
-        self.assertIs(kwargs["interaction"], self.ctx.interaction)
-        self.assertIs(kwargs["ephemeral"], True)
-
-    async def test_jinx_target_already_answered_is_public(self):
-        self._target_answers()
-        target_score = self.player_manager.get_player("456").score
-
-        await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "jinx", "456")])
-        self.assertGreater(self.player_manager.get_player("123").score, 0)
-        self.assertLess(self.player_manager.get_player("456").score, target_score)
-        self.bot.send_message.assert_awaited_once()
-        args, kwargs = self._sent()
-        self.assertIsInstance(args[0], PowerUpOutcome)
-        self.assertIs(kwargs["ephemeral"], False)
 
     async def test_rest_no_active_question(self):
         stack = build_game_stack(self, players=(("123", "Attacker"),), start_day=False)
@@ -97,43 +60,6 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
             {"interaction": self.ctx.interaction, "ephemeral": True},
         )
         self.assertIn("4", private_call.args[0])
-
-    async def test_jinx_error_is_ephemeral(self):
-        """PowerUpError from jinx is sent back as an ephemeral reply."""
-        await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
-        self.bot.send_message.reset_mock()
-
-        await self.cog.jinx.callback(self.cog, self.ctx, target=self.target_member)
-
-        self.assertEqual(self._usages(), [("123", "jinx", "456")])
-        self.bot.send_message.assert_awaited_once_with(
-            COMBAT_USED_MESSAGE,
-            interaction=self.ctx.interaction,
-            ephemeral=True,
-        )
-
-    async def test_insure_is_ephemeral(self):
-        await self.cog.insure.callback(self.cog, self.ctx)
-
-        self.assertEqual(self._usages(), [("123", "insure", None)])
-        self.assertTrue(self.powerups.daily_state["123"].is_insured)
-        args, kwargs = self._sent()
-        self.assertIn("insured", args[0])
-        self.assertIs(kwargs["ephemeral"], True)
-
-    async def test_insure_after_landed_jinx_is_insurance_fraud(self):
-        self.player_manager.set_streak("456", 8)
-        self.powerups._get_daily_state("123").is_correct = True
-        self.powerups.jinx("456", "123", self.game.daily_question_id)
-
-        await self.cog.insure.callback(self.cog, self.ctx)
-
-        self.assertEqual(self._usages(), [("456", "jinx", "123")])
-        self.bot.send_message.assert_awaited_once_with(
-            INSURANCE_FRAUD_MESSAGE,
-            interaction=self.ctx.interaction,
-            ephemeral=True,
-        )
 
     async def test_rest_error_is_ephemeral(self):
         """Exception from rest (e.g. PowerUpError) is sent back as an ephemeral reply."""

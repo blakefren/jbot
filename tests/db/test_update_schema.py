@@ -195,6 +195,20 @@ class TestParseSchema(unittest.TestCase):
         self.assertIn("posts", result)
         self.assertIn("comments", result)
 
+    def test_parse_schema_with_quoted_table_name(self):
+        """Test parsing schema with a quoted table name like "players"."""
+        schema_sql = """
+        CREATE TABLE IF NOT EXISTS "players" (
+            id TEXT PRIMARY KEY,
+            item_bank TEXT NOT NULL DEFAULT '[]'
+        );
+        """
+        result = parse_schema(schema_sql)
+
+        self.assertIn("players", result)
+        columns = parse_columns(result["players"])
+        self.assertIn("item_bank", columns)
+
     def test_parse_schema_with_comments(self):
         """Test parsing schema with SQL comments."""
         schema_sql = """
