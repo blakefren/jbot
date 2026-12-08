@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -19,3 +19,5 @@ class Player:
     lifetime_correct: int = 0
     lifetime_first_answers: int = 0
     lifetime_best_streak: int = 0
+    # Mystery Box FIFO queue (index 0 = Active, index 1 = On Deck)
+    item_bank: list[str] = field(default_factory=list)

@@ -93,8 +93,8 @@ The channel button uses the **`❓` Mystery Box** icon, and the 7 power-ups use 
 - **Retaliation allowed**: Because attacks come from scarce random rolls and steals only touch `ordinary_points` (no ping-pong loop), players **may** target someone who already attacked them today. This also eliminates the dropdown info leak where a missing name revealed a secret forward attacker.
 - **Strict 1 incoming attack per target per day**: Once any attack (`Pickpocket`, `Steal`, or `Heist`) targets a player today, no second attack can target that player today.
 - **Channel message rule ("Public when points move")**:
-  - `Early` self-buffs (`Freebie`, `Boost`, `Superboost` before solving) and `Shield` confirm **ephemerally**; `Early` self-buff points appear inside your single public solve message when you answer correctly.
-  - `Late` self-buffs (activated *after* you already solved today) immediately credit points and post a **1-line public score update** so live standings never shift silently.
+  - `Early` self-buffs (`Freebie`, `Boost`, `Superboost` before solving) and `Shield` confirm **ephemerally**; `Early` self-buff points appear inside your single public solve message when you answer correctly (`Freebie` also bundles into your public `😴 Rest` message if you rest, or credits silently at `8:00 PM` otherwise — never posting a standalone `Freebie` message).
+  - `Late` multiplier self-buffs (`Boost`, `Superboost` activated *after* you already solved today) immediately credit points and post a **1-line public score update** so live standings never shift silently (`Late` `Freebie` confirms ephemerally and credits silently at `8:00 PM`).
   - `Forward` attacks (target hasn't solved yet) confirm **ephemerally** to the attacker and announce publicly only when the target solves (or invokes `😴 Rest`).
   - `Retroactive` attacks (target already solved) resolve and announce **publicly immediately**.
 
@@ -102,8 +102,8 @@ The channel button uses the **`❓` Mystery Box** icon, and the 7 power-ups use 
 
 #### 🪙 Freebie (`freebie`) — *Leader Pocket Change*
 
-- **Targeting**: Self (blocked if resting).
-- **Effect**: Adds a flat **`+10 pts`** (`JBOT_FREEBIE_BONUS=10`) when you solve today's question (or immediately if you already solved; `0` if you miss or later rest). Steal-immune.
+- **Targeting**: Self (unconditional — usable anytime during an active question, including while resting).
+- **Effect**: Adds a flat **`+10 pts`** (`JBOT_FREEBIE_BONUS=10`). Bundled into your public Solve or `😴 Rest` message when one comes later; otherwise granted silently at `8:00 PM` EoD (never posts a standalone channel message). Steal-immune.
 
 #### 🛡️ Shield (`shield`) — *Full-Deflection Defense*
 
@@ -175,7 +175,7 @@ Using standings rank fraction `r ∈ [0.0, 1.0]` (`0.0` = 1st place, `1.0` = las
 | Player A steals from Player B -> Player B holds `🥷 Steal` and targets Player A back | **Allowed** — steals only touch `ordinary_points` (no ping-pong loop) |
 | #1 was already targeted today -> trailing player opens `👑 Heist` | Confirmation shows `Heist` locking onto #2 (highest-ranked untargeted non-resting rival) |
 | Player fires `🚀 Boost` (`+25%`) then `🚀 Boost` (`+25%`) | Allowed — additive `+50%` of `ordinary_points` (`Early+Early`, `Early+Late`, and `Late+Late` match) |
-| Player fires `🪙 Freebie` early, then later clicks `😴 Rest` (or misses) | Allowed — `Freebie` stays spent, streak frozen on rest, `0` `Freebie` points paid |
+| Player fires `🪙 Freebie` early, then later clicks `😴 Rest` (or misses) | Allowed — `+10` `Freebie` points bundled into the `😴 Rest` announcement (or granted silently at `8:00 PM` EoD if missed); `Freebie` is also usable after resting |
 | Player fires `🛡️ Shield` then `🌟 Superboost` | Allowed — upgrades Tier 1 (`Shield`) -> Tier 2 (`Superboost`, blocks `Heist`) + `+35%` boost; no `+10` EOD `Shield` payout |
 | Player tries `🛡️ Shield` when already shielded / in Superboost today | Blocked ("Already protected today — save it for tomorrow or `🗑️ Discard` to reach Slot 2") |
 | `🛡️ Shield` active -> hit by `🎲 Pickpocket` or `🥷 Steal` | `100%` deflected (`0` pts stolen); no `+10` EOD unattacked payout |
@@ -262,6 +262,7 @@ Evening Reveal (EveningActionView):
    | `pickpocket`, `steal`, `heist` | Concrete target ID | Target resolved & persisted before reducer runs |
    | `discard:<item>` | `NULL` | Audit marker for discarded `Slot 1` (ignored by scoring reducer) |
    | `shield_bonus` | `NULL` | EOD unattacked `Shield` `+10` idempotency marker |
+   | `freebie_bonus` | `NULL` | EOD deferred `Freebie` `+10` idempotency marker |
    | `item_grant:<item>` | `NULL` | EOD Mystery Box grant marker (idempotency on re-settlement) |
    | `rest`, `rest_wakeup`, `crowd_wisdom` | `NULL` | Unchanged (`crowd_wisdom` now multiplies `ordinary_points`) |
 

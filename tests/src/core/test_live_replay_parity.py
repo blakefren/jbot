@@ -174,6 +174,7 @@ class TestLiveReplayParity(unittest.TestCase):
     @staticmethod
     def _state_snapshot(state: DailyPlayerState) -> dict:
         return {
+            "ordinary_points": state.ordinary_points,
             "score_earned": state.score_earned,
             "score_stolen": state.score_stolen,
             "streak_delta": state.streak_delta,
@@ -181,6 +182,12 @@ class TestLiveReplayParity(unittest.TestCase):
             "guesses_count": state.guesses_count,
             "bonuses": state.bonuses,
             "is_resting": state.is_resting,
+            "freebie_count": state.freebie_count,
+            "item_multiplier": state.item_multiplier,
+            "shield_tier": state.shield_tier,
+            "incoming_attack_from": state.incoming_attack_from,
+            "incoming_attack_type": state.incoming_attack_type,
+            "outgoing_targets": state.outgoing_targets,
             "is_insured": state.is_insured,
             "attacked_by": state.attacked_by,
             "jinx_target": state.jinx_target,
@@ -625,7 +632,9 @@ class TestSQLiteLiveReplayOrdering(unittest.TestCase):
 
     def test_crowd_wisdom_failure_rolls_back_score_usage_and_daily_state(self):
         self.powerups.daily_state = {
-            "1": DailyPlayerState(is_correct=True, score_earned=100),
+            "1": DailyPlayerState(
+                is_correct=True, ordinary_points=100, score_earned=100
+            ),
             "2": DailyPlayerState(guesses_count=1),
         }
         state_before = self.powerups.snapshot_transaction_state()
@@ -1099,9 +1108,9 @@ class TestInsureSettlement(_SettlementTestCase):
 
         summary = self.runner.apply_crowd_wisdom_bonus()
 
-        # +15 insure bonus is credited first, then Crowd Wisdom (+100%) doubles
-        # (daytime_score + 15) before evening roles/leaderboards run.
-        expected_cw = daytime_score + 15
+        # +15 insure bonus is credited alongside Crowd Wisdom (+100% of ordinary_points),
+        # so Crowd Wisdom multiplies daytime_score (not the flat +15 bonus).
+        expected_cw = daytime_score
         self.assertEqual(summary["multiplier"], 1.0)
         self.assertEqual(summary["total_bonus_points"], expected_cw)
         self.assertEqual(self._score("attacker"), daytime_score + 15 + expected_cw)

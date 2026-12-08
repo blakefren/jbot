@@ -11,6 +11,7 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(player.score, 0)
         self.assertEqual(player.answer_streak, 0)
         self.assertEqual(player.pending_rest_multiplier, 0.0)
+        self.assertEqual(player.item_bank, [])
 
     def test_player_creation_with_all_values(self):
         """Test creating a Player with all values specified."""

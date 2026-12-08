@@ -358,6 +358,10 @@ class PowerUpManager(BaseManager):
         apply_insure_bonus: bool = True,
         already_awarded_crowd_wisdom: set[str] | None = None,
         already_awarded_insure: set[str] | None = None,
+        apply_shield_bonus: bool = True,
+        already_awarded_shield: set[str] | None = None,
+        apply_freebie_bonus: bool = True,
+        already_awarded_freebie: set[str] | None = None,
     ):
         """Apply the shared end-of-day settlement and retain its next state."""
         result = self.reducer.reduce_end_of_day(
@@ -369,6 +373,10 @@ class PowerUpManager(BaseManager):
             apply_insure_bonus=apply_insure_bonus,
             already_awarded_crowd_wisdom=already_awarded_crowd_wisdom,
             already_awarded_insure=already_awarded_insure,
+            apply_shield_bonus=apply_shield_bonus,
+            already_awarded_shield=already_awarded_shield,
+            apply_freebie_bonus=apply_freebie_bonus,
+            already_awarded_freebie=already_awarded_freebie,
         )
         self._adopt_daily_state(result.daily_state)
         return result.transition

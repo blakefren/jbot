@@ -6,10 +6,17 @@ class TestDailyPlayerState(unittest.TestCase):
     def test_initialization(self):
         """Test that the state initializes with default values."""
         state = DailyPlayerState()
+        self.assertEqual(state.ordinary_points, 0)
         self.assertEqual(state.score_earned, 0)
         self.assertFalse(state.is_resting)
         self.assertFalse(state.attack_powerup_used_today)
         self.assertEqual(state.bonuses, {})
+        self.assertEqual(state.freebie_count, 0)
+        self.assertEqual(state.item_multiplier, 0.0)
+        self.assertEqual(state.shield_tier, 0)
+        self.assertIsNone(state.incoming_attack_from)
+        self.assertIsNone(state.incoming_attack_type)
+        self.assertEqual(state.outgoing_targets, [])
 
     def test_aliases(self):
         """Test that score_earned and bonuses fields work correctly."""

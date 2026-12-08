@@ -892,7 +892,9 @@ class TestGameRunner(GameRunnerTestBase):
         daily_question_id = self._activate_question()
         self.player_manager.update_score("111", 120)
         self.game_runner.managers["powerup"].daily_state = {
-            "111": DailyPlayerState(is_correct=True, score_earned=120),
+            "111": DailyPlayerState(
+                is_correct=True, ordinary_points=120, score_earned=120
+            ),
             "222": DailyPlayerState(guesses_count=1),
         }
         return daily_question_id

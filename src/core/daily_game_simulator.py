@@ -79,8 +79,14 @@ class DailyGameSimulator:
         return self.calculate_final_results()
 
     def handle_powerup(self, event: PowerUpEvent):
-        if event.powerup_type in {"rest_wakeup", "crowd_wisdom", "insure_bonus"}:
-            # Derived bonus markers are recomputed during handle_guess / end_of_day.
+        if event.powerup_type in {
+            "rest_wakeup",
+            "crowd_wisdom",
+            "insure_bonus",
+            "shield_bonus",
+            "freebie_bonus",
+        } or event.powerup_type.startswith(("discard:", "item_grant:")):
+            # Derived/audit markers are recomputed during handle_guess / end_of_day.
             return
 
         player = self.initial_player_states.get(event.user_id)
