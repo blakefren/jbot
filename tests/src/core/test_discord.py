@@ -676,6 +676,26 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         )
         self.assertEqual(self._messages(), [("101", "Hello Followup", "sent")])
 
+    async def test_send_message_via_interaction_passes_view_only_when_given(self):
+        """Ephemeral menus (e.g. Power-ups) attach a view to interaction replies."""
+        view = MagicMock()
+        for is_done in (False, True):
+            with self.subTest(is_done=is_done):
+                mock_interaction = AsyncMock()
+                mock_interaction.response.is_done = MagicMock(return_value=is_done)
+                mock_interaction.user.id = 101
+
+                await self.bot.send_message(
+                    "Menu", interaction=mock_interaction, ephemeral=True, view=view
+                )
+
+                sender = (
+                    mock_interaction.followup.send
+                    if is_done
+                    else mock_interaction.response.send_message
+                )
+                sender.assert_awaited_once_with("Menu", ephemeral=True, view=view)
+
     async def test_send_daily_message_to_all_subscribers(self):
         """Test sending daily message to all subscribers."""
         self._subscribe(

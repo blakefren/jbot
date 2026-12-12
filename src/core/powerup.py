@@ -55,7 +55,17 @@ SHIELD_FRAUD_MESSAGE = (
     "Shield retroactively."
 )
 RESTING_ITEM_MESSAGE = "You are resting today — you can't use that item while resting."
-ALREADY_PROTECTED_MESSAGE = "You already have a Shield active today."
+ALREADY_PROTECTED_MESSAGE = (
+    "You're already protected today — save it for tomorrow or 🗑️ Discard it "
+    "to reach Slot 2."
+)
+NO_ACTIVE_QUESTION_MESSAGE = "There is no active question right now."
+EMPTY_BANK_MESSAGE = "Your Mystery Box bank is empty."
+STALE_SLOT_MESSAGE = (
+    "Your Slot 1 item changed — reopen Power-ups to see your current bank."
+)
+DISCARD_EMOJI = "🗑️"
+SLOT_NAMES: tuple[str, ...] = ("▶ **Active:**", "⏳ **On Deck:**")
 
 ITEM_LABELS: dict[str, str] = {
     "freebie": "Freebie",
@@ -128,6 +138,101 @@ class PowerUpManager(BaseManager):
         if not item_type:
             return "Item"
         return ITEM_LABELS.get(item_type, item_type.capitalize())
+
+    def item_description(self, item_type: str | None) -> str:
+        """Return a one-line, config-driven description of a Mystery Box item."""
+        reducer = self.reducer
+
+        def pct(value: float) -> str:
+            return f"{value * 100:g}%"
+
+        descriptions = {
+            "freebie": (
+                f"+{reducer.freebie_bonus} pts today — added when you solve or "
+                "rest (or at the answer reveal)."
+            ),
+            "shield": (
+                f"Blocks Pickpocket & Steal today ({self.emoji_heist} Heist "
+                f"pierces it). Solve unattacked for "
+                f"+{reducer.shield_unattacked_bonus} pts."
+            ),
+            "pickpocket": (
+                f"Steals {pct(reducer.pickpocket_ratio)} of a random active "
+                "rival's daily points."
+            ),
+            "steal": (
+                f"Steals {pct(reducer.steal_ratio)} of the daily points of a "
+                "rival you choose."
+            ),
+            "boost": (
+                f"+{pct(reducer.boost_multiplier)} on your daily points when you "
+                "solve today."
+            ),
+            "heist": (
+                "Locks onto the highest-ranked available rival — steals "
+                f"{pct(reducer.heist_ratio)} and pierces {self.emoji_shield} Shield!"
+            ),
+            "superboost": (
+                f"+{pct(reducer.superboost_multiplier)} on your daily points and "
+                "blocks every attack today (even Heist)."
+            ),
+        }
+        return descriptions.get(item_type or "", "Unknown item.")
+
+    def item_name(self, item_type: str | None) -> str:
+        """Return the emoji-prefixed display name for a Mystery Box item."""
+        return f"{self.item_emoji(item_type)} {self.item_label(item_type)}"
+
+    def format_item_hub(self, player_id: str, question_active: bool) -> str:
+        """Format the private FIFO bank HUD shown by the Power-ups menu."""
+        bank = self.get_player_bank(str(player_id))
+        capacity = self.reducer.item_bank_capacity
+        header = f"{self.emoji_item_box} **Your Power-Ups** ({len(bank)}/{capacity})"
+        if capacity > 0 and len(bank) >= capacity:
+            header += (
+                " — if you play today, an unused Slot 1 rotates out at the "
+                "answer reveal"
+            )
+        lines = [header, ""]
+        if not bank:
+            lines.append(
+                "Your bank is empty. Play today's question (guess or rest) to "
+                "earn a Mystery Box at the answer reveal."
+            )
+        for index, item in enumerate(bank):
+            slot = SLOT_NAMES[index] if index < len(SLOT_NAMES) else "**Queued:**"
+            lines.append(f"{slot} {self.item_name(item)}")
+            lines.append(f"-# {self.item_description(item)}")
+        if bank and not question_active:
+            lines.append("")
+            lines.append("_Items unlock when the next question posts._")
+        return "\n".join(lines)
+
+    def format_item_confirmation(self, player_id: str, item: str) -> str:
+        """Format the one-line prompt shown before firing a Slot 1 item."""
+        name = f"{self.item_emoji(item)} **{self.item_label(item)}**"
+        if item == "steal":
+            pct = self._attack_pct_str(item)
+            return f"{name} — choose a rival to take {pct}% of their daily points from:"
+        if item == "heist":
+            target = self.resolve_heist_target(str(player_id))
+            target_name = target[1] if target else "the top available rival"
+            return (
+                f"Fire {name} on **{target_name}**? " f"{self.item_description(item)}"
+            )
+        if item == "pickpocket":
+            return (
+                f"Fire {name} at a random active rival? {self.item_description(item)}"
+            )
+        return f"Use {name}? {self.item_description(item)}"
+
+    def format_discard_confirmation(self, item: str) -> str:
+        """Format the prompt shown before permanently discarding Slot 1."""
+        return (
+            f"{DISCARD_EMOJI} Discard {self.item_emoji(item)} "
+            f"**{self.item_label(item)}** from Slot 1? It's gone for good — "
+            "no points and no replacement until the next Mystery Box."
+        )
 
     def _get_daily_state(self, player_id: str) -> DailyPlayerState:
         pid = str(player_id)
@@ -255,13 +360,13 @@ class PowerUpManager(BaseManager):
     ) -> tuple[bool, str]:
         """Check if the player's Slot-1 Mystery Box item can be used right now."""
         if question_id is None:
-            return False, "There is no active question right now."
+            return False, NO_ACTIVE_QUESTION_MESSAGE
         pid = str(player_id)
         if not self.player_manager.get_player(pid):
             return False, "Invalid player."
         bank = self.get_player_bank(pid)
         if not bank:
-            return False, "Your Mystery Box bank is empty."
+            return False, EMPTY_BANK_MESSAGE
 
         item = bank[0]
         state = self._get_daily_state(pid)
@@ -496,10 +601,15 @@ class PowerUpManager(BaseManager):
         question_id: int | None,
         target_id: str | None = None,
         rng=None,
+        expected_item: str | None = None,
     ) -> PowerUpOutcome:
-        """Consume and activate Slot 1 of the player's Mystery Box item bank."""
+        """Consume and activate Slot 1 of the player's Mystery Box item bank.
+
+        `expected_item` lets interactive menus reject a stale confirmation if
+        Slot 1 changed after the prompt was shown.
+        """
         if question_id is None:
-            raise PowerUpError("There is no active question right now.")
+            raise PowerUpError(NO_ACTIVE_QUESTION_MESSAGE)
 
         pid = str(player_id)
         player = self.player_manager.get_player(pid)
@@ -508,15 +618,19 @@ class PowerUpManager(BaseManager):
 
         bank = self.get_player_bank(pid)
         if not bank:
-            raise PowerUpError("Your Mystery Box bank is empty.")
+            raise PowerUpError(EMPTY_BANK_MESSAGE)
 
         item = bank[0]
+        if expected_item is not None and item != expected_item:
+            raise PowerUpError(STALE_SLOT_MESSAGE)
         resolved_target_id: str | None = None
         target_name = ""
 
         if item == "steal":
             if not target_id:
-                raise PowerUpError("Please select a target to steal from.")
+                raise PowerUpError(
+                    "Choose a rival to steal from (e.g. `/power use target:@player`)."
+                )
             resolved_target_id = str(target_id)
             target_player = self.player_manager.get_player(resolved_target_id)
             if not target_player:
@@ -662,23 +776,30 @@ class PowerUpManager(BaseManager):
     @serialize_game_action
     @_transactional_powerup_action
     def discard_active_item(
-        self, player_id: str, question_id: int | None
+        self,
+        player_id: str,
+        question_id: int | None,
+        expected_item: str | None = None,
     ) -> PowerUpOutcome:
         """Discard Slot 1 of the player's Mystery Box item bank."""
+        if question_id is None:
+            raise PowerUpError(NO_ACTIVE_QUESTION_MESSAGE)
         pid = str(player_id)
         if not self.player_manager.get_player(pid):
             raise PowerUpError("Invalid player.")
         bank = self.get_player_bank(pid)
         if not bank:
-            raise PowerUpError("Your Mystery Box bank is empty.")
+            raise PowerUpError(EMPTY_BANK_MESSAGE)
 
         discarded = bank[0]
+        if expected_item is not None and discarded != expected_item:
+            raise PowerUpError(STALE_SLOT_MESSAGE)
         self.player_manager.set_item_bank(pid, bank[1:])
         self.data_manager.log_powerup_usage(
             pid, f"discard:{discarded}", None, question_id
         )
         return PowerUpOutcome(
-            f"🗑️ Discarded {self.item_emoji(discarded)} "
+            f"{DISCARD_EMOJI} Discarded {self.item_emoji(discarded)} "
             f"**{self.item_label(discarded)}** from Slot 1.",
             public=False,
         )

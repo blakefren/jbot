@@ -1,8 +1,9 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.cogs.power import Power
+from src.cogs.quick_actions import PowerUpHubView
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -93,6 +94,107 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.ctx.invoked_subcommand = None
         await self.cog.power.callback(self.cog, self.ctx)
         self.ctx.send_help.assert_awaited_once_with(self.ctx.command)
+
+    async def test_items_opens_private_hub_view(self):
+        self.player_manager.set_item_bank("123", ["freebie", "steal"])
+
+        await self.cog.items.callback(self.cog, self.ctx)
+
+        call = self.bot.send_message.await_args
+        self.assertIn("▶ **Active:** 🪙 Freebie", call.args[0])
+        self.assertIn("⏳ **On Deck:** 🥷 Steal", call.args[0])
+        self.assertTrue(call.kwargs["ephemeral"])
+        self.assertIsInstance(call.kwargs["view"], PowerUpHubView)
+
+    async def test_items_text_command_dms_bank_without_buttons(self):
+        self.ctx.interaction = None
+        self.player_manager.set_item_bank("123", ["boost"])
+
+        await self.cog.items.callback(self.cog, self.ctx)
+
+        self.assertIn("🚀 Boost", self.ctx.author.send.await_args.args[0])
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_use_private_outcome_is_ephemeral(self):
+        self.player_manager.set_item_bank("123", ["steal", "boost"])
+        target = SimpleNamespace(id=456)
+
+        await self.cog.use.callback(self.cog, self.ctx, target=target)
+
+        self.assertEqual(self._usages(), [("123", "steal", "456")])
+        self.assertEqual(self.player_manager.get_item_bank("123"), ["boost"])
+        message = self.bot.send_message.await_args
+        self.assertIn("**Steal** set on Target!", message.args[0])
+        self.assertTrue(message.kwargs["ephemeral"])
+
+    async def test_use_public_outcome_is_announced(self):
+        self.game.handle_guess(456, "Target", "4")
+        self.player_manager.set_item_bank("123", ["steal"])
+
+        await self.cog.use.callback(self.cog, self.ctx, target=SimpleNamespace(id=456))
+
+        message = self.bot.send_message.await_args
+        self.assertIn("<@123>'s **Steal** landed on <@456>!", message.args[0])
+        self.assertNotIn("ephemeral", message.kwargs)
+
+        # Text commands announce in the channel instead.
+        self.ctx.interaction = None
+        self.player_manager.set_item_bank("123", ["freebie"])
+        await self.cog.use.callback(self.cog, self.ctx)
+        self.assertIn("**Freebie** activated!", self.ctx.author.send.await_args.args[0])
+
+    async def test_use_errors_are_private(self):
+        self.player_manager.set_item_bank("123", ["steal"])
+
+        await self.cog.use.callback(self.cog, self.ctx)
+
+        self.assertIn(
+            "/power use target:@player", self.bot.send_message.await_args.args[0]
+        )
+        self.assertEqual(self.player_manager.get_item_bank("123"), ["steal"])
+        self.assertEqual(self._usages(), [])
+
+        self.ctx.interaction = None
+        self.ctx.channel.send = AsyncMock()
+        self.player_manager.set_item_bank("123", [])
+        await self.cog.use.callback(self.cog, self.ctx)
+        self.assertIn("empty", self.ctx.author.send.await_args.args[0])
+        self.ctx.channel.send.assert_not_awaited()
+
+    async def test_use_and_discard_blocked_overnight(self):
+        stack = build_game_stack(self, players=(("123", "Attacker"),), start_day=False)
+        bot = SimpleNamespace(game=stack.game, send_message=AsyncMock())
+        cog = Power(bot)
+        stack.player_manager.set_item_bank("123", ["freebie"])
+
+        await cog.use.callback(cog, self.ctx)
+        await cog.discard.callback(cog, self.ctx)
+
+        for call in bot.send_message.await_args_list:
+            self.assertEqual(call.args[0], "There is no active question right now.")
+        self.assertEqual(stack.player_manager.get_item_bank("123"), ["freebie"])
+
+    async def test_discard_pops_slot_one_privately(self):
+        self.player_manager.set_item_bank("123", ["shield", "heist"])
+
+        await self.cog.discard.callback(self.cog, self.ctx)
+
+        self.assertEqual(self.player_manager.get_item_bank("123"), ["heist"])
+        self.assertEqual(self._usages(), [("123", "discard:shield", None)])
+        message = self.bot.send_message.await_args
+        self.assertIn("Discarded 🛡️ **Shield**", message.args[0])
+        self.assertTrue(message.kwargs["ephemeral"])
+
+    async def test_power_commands_report_missing_manager(self):
+        with patch.dict(self.game.managers, {}, clear=True):
+            for command in (self.cog.items, self.cog.use, self.cog.discard):
+                self.bot.send_message.reset_mock()
+                await command.callback(self.cog, self.ctx)
+                self.bot.send_message.assert_awaited_once_with(
+                    "Power-ups are not available.",
+                    interaction=self.ctx.interaction,
+                    ephemeral=True,
+                )
 
     async def test_setup(self):
         """Test the setup function."""

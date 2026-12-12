@@ -10,33 +10,34 @@ Every morning, one shared trivia question drops in your Discord channel. You hav
 
 * **Wordle — Daily shared ritual, low time commitment**: One question a day for the whole server takes a couple of minutes to play. Guesses are private (no spoilers), unlimited, and fuzzy-matched, while public solve announcements, streaks, and end-of-day badges fuel group chat all day.
 * **Jeopardy! — Real trivia with dynamic point values**: Pulls from Jeopardy! clues, quiz-show banks, and AI-generated riddles where harder questions pay out more base points. **Crowd Wisdom** dynamically boosts your score when you solve a tough question most of the group missed, stacking on top of bonuses for accuracy, speed, and beating the daily hint.
-* **Mario Kart — Power-ups as a strategic side-track**: Friendly-but-cutthroat competition layered over the trivia. Spend streak days to **Jinx** a rival and siphon 25% of their daily points, quietly **Insure** yourself against incoming attacks, or **Rest** to freeze your streak, dodge a jinx, and bank a rank-scaled catch-up multiplier for your next solve.
+* **Mario Kart — Power-ups as a strategic side-track**: Friendly-but-cutthroat competition layered over the trivia. Everyone who plays earns a free, rank-weighted **❓ Mystery Box** each evening: leaders get perks like **Freebie** and **Shield**, while trailing players get comeback items like **Steal**, **Superboost**, and the server's one-of-a-kind **Heist**. Or **Rest** to freeze your streak, dodge incoming attacks, and bank a rank-scaled catch-up multiplier for your next solve.
 
 ## Daily Loop
 
 1. **Morning**: One trivia question and the current leaderboard drop in the channel.
 2. **All Day**: Players submit private guesses via `/answer` (or the Answer button) and play power-ups in real time as friends start solving.
 3. **Hint Drop**: A reminder reveals the daily hint (AI-generated if the dataset doesn't include one) and closes the before-hint bonus window.
-4. **Evening Reveal**: The answer is revealed, Crowd Wisdom and end-of-day power-up effects settle, and the evening leaderboard posts with daily achievement badges.
-5. **Overnight**: Players can preload combat power-ups for tomorrow's question before it even drops.
+4. **Evening Reveal**: The answer is revealed, Crowd Wisdom and end-of-day power-up effects settle, the evening leaderboard posts with daily achievement badges, and every participant receives a private Mystery Box.
+5. **Overnight**: Players can check their item bank and plan tomorrow's moves.
 
 ## Game Features
 
 ### Power-ups
 
-Each player gets one combat power-up per day (`jinx` or `insure`), plus `rest` independently:
+Every player who plays (solves, guesses, or rests) earns one free **❓ Mystery Box** at the evening reveal, weighted by standings. Players hold up to 2 items (Active + On Deck) and use them from the **❓ Power-ups** button or `/power use`:
 
-* **Jinx** (`/power jinx <player>`): Spend 2 streak days to siphon 25% of another player's non-rest earned points when they answer correctly (refunds 1 streak day at end of day if they don't solve).
-* **Insure** (`/power insure`): Spend 1 streak day to halve an incoming jinx (from 25% to 12.5%), or earn +15 bonus points at end of day if unattacked and correct. Replies are private so rivals can't see who's covered.
-* **Rest** (`/power rest`): Skip today's question while freezing your streak and dodging any incoming jinx. Earn a rank-scaled, jinx-immune score multiplier on your next correct answer — bigger boosts the further down the standings you are.
+* **Freebie** (+10 pts) and **Shield** (blocks Pickpocket/Steal, or +10 pts if unattacked) — mostly for leaders.
+* **Pickpocket** (20%, random rival), **Steal** (25%, chosen rival), and **Heist** (30% from the leader, pierces Shield, max one on the server) — steal a share of a rival's daily points.
+* **Boost** (+25%) and **Superboost** (+35% and blocks every attack) — multiply your own daily points.
+* **Rest** (`/power rest`): Skip today's question while freezing your streak and dodging any incoming attack. Earn a rank-scaled, steal-immune score multiplier on your next correct answer — bigger boosts the further down the standings you are.
 
-Combat power-ups (`jinx` and `insure`) can be queued overnight before the daily question is posted; `jinx` can also be used retroactively against players who have already answered.
+Attacks can land before or after the target solves (retroactive steals resolve instantly), and every percentage is based on the same daily points, so there's no advantage to waiting.
 
 ### Scoring Bonuses
 
 * **Dynamic Base Value**: Harder questions are worth more base points.
 * **Crowd Wisdom**: End-of-day multiplier on earned points when only a subset of active participants solve a hard question.
-* **Answer Streak**: Earn +5 bonus points per consecutive day answered correctly (starting at day 2, uncapped). Streaks are both your main long-term scoring engine and the currency for `/power jinx` and `/power insure`.
+* **Answer Streak**: A soft-capped daily bonus starting at day 2 that grows with diminishing returns toward +50 pts/day. Streaks are your main long-term scoring engine and are never spent on power-ups.
 * **First Try**: Tiered bonus points for getting the answer right in fewer tries.
 * **Fastest Answer**: Tiered bonus points for being among the first players to answer correctly.
 * **Before Hint**: Bonus points for answering correctly before the daily hint is revealed.
@@ -53,7 +54,7 @@ See the [Player Guide](docs/player_guide.md) for full rules and the [Game Design
 * **`/game status`**: Check the current game status, next event time, and active question.
 * **`/game leaderboard`**: View the score leaderboard (season or all-time).
 * **`/game profile`**: View your player stats, accuracy, and trophy history.
-* **`/power`**: Use a power-up (`jinx`, `insure`, `rest`).
+* **`/power`**: Manage power-ups (`items`, `use`, `discard`, `rest`).
 
 ## Setup
 

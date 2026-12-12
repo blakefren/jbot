@@ -55,6 +55,62 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertEqual(self.pm.item_label("superboost"), "Superboost")
         self.assertEqual(self.pm.item_label(None), "Item")
 
+    def test_item_descriptions_follow_config(self):
+        expected = {
+            "freebie": "+10 pts",
+            "shield": "+10 pts",
+            "pickpocket": "20%",
+            "steal": "25%",
+            "boost": "+25%",
+            "heist": "30%",
+            "superboost": "+35%",
+        }
+        for item, fragment in expected.items():
+            with self.subTest(item=item):
+                self.assertIn(fragment, self.pm.item_description(item))
+        self.assertEqual(self.pm.item_description("mystery"), "Unknown item.")
+        self.assertEqual(self.pm.item_name("heist"), "👑 Heist")
+
+    def test_format_item_hub_and_confirmations(self):
+        # Over-capacity banks (e.g. a lowered JBOT_ITEM_BANK_CAPACITY) still render.
+        self.stack.player_manager.set_item_bank("p3", ["pickpocket", "boost", "shield"])
+        hub = self.pm.format_item_hub("p3", question_active=True)
+        self.assertIn("(3/2", hub)
+        self.assertIn("**Queued:** 🛡️ Shield", hub)
+        self.assertNotIn("unlock", hub)
+
+        self.assertIn(
+            "random active rival", self.pm.format_item_confirmation("p3", "pickpocket")
+        )
+        self.assertIn(
+            "Fire 👑 **Heist** on **Alice**?",
+            self.pm.format_item_confirmation("p3", "heist"),
+        )
+        self.assertIn(
+            "Use 🚀 **Boost**?", self.pm.format_item_confirmation("p3", "boost")
+        )
+        self.assertIn("gone for good", self.pm.format_discard_confirmation("boost"))
+
+        # With no eligible rivals, the Heist prompt falls back to a generic label.
+        for pid in ("p1", "p2"):
+            self.pm.rest(pid, self.qid, "4")
+        self.assertIn(
+            "the top available rival", self.pm.format_item_confirmation("p3", "heist")
+        )
+
+    def test_expected_item_rejects_stale_slot(self):
+        self.stack.player_manager.set_item_bank("p1", ["freebie", "boost"])
+        with self.assertRaisesRegex(PowerUpError, "Slot 1 item changed"):
+            self.pm.use_active_item("p1", self.qid, expected_item="boost")
+        with self.assertRaisesRegex(PowerUpError, "Slot 1 item changed"):
+            self.pm.discard_active_item("p1", self.qid, expected_item="boost")
+        with self.assertRaisesRegex(PowerUpError, "no active question"):
+            self.pm.discard_active_item("p1", None)
+        self.assertEqual(
+            self.stack.player_manager.get_item_bank("p1"), ["freebie", "boost"]
+        )
+        self.assertEqual(self.stack.usages(), [])
+
     def test_can_answer_and_can_rest(self):
         self.assertEqual(self.pm.can_answer("p1"), (True, ""))
         self.assertEqual(self.pm.can_rest("p1"), (True, ""))
@@ -123,7 +179,7 @@ class TestPowerUpManager(unittest.TestCase):
         ok, reason = self.pm.can_use_active_item("p3", self.qid)
         self.assertFalse(ok)
         self.assertEqual(reason, ALREADY_PROTECTED_MESSAGE)
-        with self.assertRaisesRegex(PowerUpError, "already have a Shield"):
+        with self.assertRaisesRegex(PowerUpError, "already protected today"):
             self.pm.use_active_item("p3", self.qid)
 
     def test_get_valid_steal_targets_and_resolve_heist_target(self):
@@ -208,7 +264,7 @@ class TestPowerUpManager(unittest.TestCase):
             self.pm.use_active_item("p1", self.qid)
 
         self.stack.player_manager.set_item_bank("p1", ["steal"])
-        with self.assertRaisesRegex(PowerUpError, "select a target"):
+        with self.assertRaisesRegex(PowerUpError, "Choose a rival to steal from"):
             self.pm.use_active_item("p1", self.qid)
         with self.assertRaisesRegex(PowerUpError, "Invalid target"):
             self.pm.use_active_item("p1", self.qid, target_id="ghost")

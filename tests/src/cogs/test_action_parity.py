@@ -15,6 +15,7 @@ from src.cogs.quick_actions import (
     RefundModal,
     RestConfirmationView,
     SkipConfirmationView,
+    StealTargetSelectView,
 )
 from src.cogs.trivia import Trivia
 from src.core.data_manager import DataManager
@@ -201,6 +202,57 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         slash = await self._run_rest("slash")
         button = await self._run_rest("button")
         self.assertEqual(button, slash)
+
+    async def _run_use_steal(self, route: str):
+        db, data_manager, player_manager, game = self._make_stack()
+        game.handle_guess(202, "Target", "4")
+        player_manager.set_item_bank("101", ["steal", "boost"])
+        bot = SimpleNamespace(game=game, send_message=AsyncMock())
+        try:
+            if route == "slash":
+                cog = Power(bot)
+                ctx = MagicMock()
+                ctx.author.id = 101
+                ctx.interaction = MagicMock()
+                await cog.use.callback(cog, ctx, target=SimpleNamespace(id=202))
+                public = [
+                    call.args[0]
+                    for call in bot.send_message.await_args_list
+                    if not call.kwargs.get("ephemeral", False)
+                ]
+            else:
+                view = StealTargetSelectView(
+                    bot,
+                    "101",
+                    game.managers["powerup"].get_valid_steal_targets("101"),
+                )
+                select = next(
+                    child
+                    for child in view.children
+                    if getattr(child, "custom_id", None) == "powerups:steal_select"
+                )
+                select._values = ["202"]
+                interaction = self._interaction(101)
+                await select.callback(interaction)
+                public = [
+                    call.args[0] for call in interaction.channel.send.await_args_list
+                ]
+
+            return (
+                public,
+                player_manager.get_item_bank("101"),
+                self._game_snapshot(data_manager, player_manager, game),
+            )
+        finally:
+            db.close()
+
+    async def test_use_slash_and_power_ups_menu_outcomes_match(self):
+        slash = await self._run_use_steal("slash")
+        button = await self._run_use_steal("button")
+        self.assertEqual(button, slash)
+        self.assertEqual(len(slash[0]), 1)
+        self.assertIn("**Steal** landed on <@202>", slash[0][0])
+        self.assertEqual(slash[1], ["boost"])
 
     async def _run_refund(self, use_button: bool):
         db, data_manager, player_manager, game = self._make_stack()

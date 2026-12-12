@@ -672,13 +672,15 @@ class DiscordBot(commands.Bot):
             raise ValueError("Either target_id, ctx, or interaction must be provided.")
         try:
             if interaction is not None:
-                # If responding to an interaction, support ephemeral
+                # If responding to an interaction, support ephemeral (and an
+                # optional view, e.g. the private Power-ups menu).
+                kwargs = {"ephemeral": ephemeral}
+                if view is not None:
+                    kwargs["view"] = view
                 if not interaction.response.is_done():
-                    await interaction.response.send_message(
-                        content, ephemeral=ephemeral
-                    )
+                    await interaction.response.send_message(content, **kwargs)
                 else:
-                    await interaction.followup.send(content, ephemeral=ephemeral)
+                    await interaction.followup.send(content, **kwargs)
                 target_id = (
                     interaction.user.id if hasattr(interaction, "user") else target_id
                 )

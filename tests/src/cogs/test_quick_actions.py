@@ -10,12 +10,16 @@ from src.cogs.quick_actions import (
     AnswerModal,
     EveningActionView,
     GameActionView,
+    ItemConfirmView,
+    PowerUpHubView,
     RefundModal,
     RefundSelectView,
     RestConfirmationView,
     SkipConfirmationView,
+    StealTargetSelectView,
 )
 from src.core.guess_display import ALREADY_SOLVED_MESSAGE
+from src.core.powerup import STALE_SLOT_MESSAGE
 from tests.src.cogs._game_stack import build_game_stack
 
 
@@ -305,10 +309,261 @@ class TestGameActionView(QuickActionTestCase):
         }
         expected_ids = {
             "trivia:answer",
+            "trivia:powerups",
             "trivia:rest",
             "trivia:admin",
         }
         self.assertEqual(custom_ids, expected_ids)
+        self.assertEqual(find_child(view, "trivia:powerups").label, "❓ Power-ups")
+        self.assertEqual(find_child(view, "trivia:rest").label, "😴 Rest")
+
+
+class TestPowerUpHub(QuickActionTestCase):
+    """Private ❓ Power-ups HUD, confirmation, and Steal target flows."""
+
+    players = (("1", "Alice"), ("2", "Bob"), ("3", "Carol"))
+
+    def _bank(self, player_id):
+        return self.player_manager.get_item_bank(player_id)
+
+    async def _open_hub(self, player_id="1"):
+        interaction = make_interaction(int(player_id))
+        await find_child(GameActionView(self.bot), "trivia:powerups").callback(
+            interaction
+        )
+        kwargs = interaction.response.send_message.call_args.kwargs
+        self.assertTrue(kwargs["ephemeral"])
+        return interaction.response.send_message.call_args.args[0], kwargs["view"]
+
+    @staticmethod
+    def _edited(interaction):
+        kwargs = interaction.response.edit_message.call_args.kwargs
+        return kwargs["content"], kwargs["view"]
+
+    async def _click(self, view, custom_id, player_id="1"):
+        interaction = make_interaction(int(player_id))
+        await find_child(view, custom_id).callback(interaction)
+        return interaction
+
+    async def test_hub_shows_fifo_slots_and_actions(self):
+        self.player_manager.set_item_bank("1", ["freebie", "heist"])
+
+        content, view = await self._open_hub()
+
+        self.assertIsInstance(view, PowerUpHubView)
+        self.assertIn("(2/2", content)
+        self.assertIn("rotates out", content)
+        self.assertIn("▶ **Active:** 🪙 Freebie", content)
+        self.assertIn("⏳ **On Deck:** 👑 Heist", content)
+        self.assertIn("+10 pts", content)
+        self.assertIn("steals 30%", content)
+        use = find_child(view, "powerups:use")
+        self.assertEqual(use.label, "⚡ Use 🪙 Freebie")
+        self.assertFalse(use.disabled)
+        self.assertFalse(find_child(view, "powerups:discard").disabled)
+
+    async def test_hub_empty_bank_disables_actions(self):
+        content, view = await self._open_hub()
+
+        self.assertIn("(0/2)", content)
+        self.assertIn("bank is empty", content)
+        self.assertTrue(find_child(view, "powerups:use").disabled)
+        self.assertTrue(find_child(view, "powerups:discard").disabled)
+
+    async def test_hub_overnight_shows_bank_with_actions_disabled(self):
+        self._use_stack(build_game_stack(self, players=self.players, start_day=False))
+        self.player_manager.set_item_bank("1", ["boost"])
+
+        content, view = await self._open_hub()
+
+        self.assertIn("🚀 Boost", content)
+        self.assertIn("unlock when the next question posts", content)
+        self.assertTrue(find_child(view, "powerups:use").disabled)
+        self.assertTrue(find_child(view, "powerups:discard").disabled)
+
+    async def test_hub_reports_missing_manager(self):
+        interaction = make_interaction(1)
+        with patch.dict(self.game.managers, {}, clear=True):
+            await find_child(GameActionView(self.bot), "trivia:powerups").callback(
+                interaction
+            )
+        interaction.response.send_message.assert_awaited_once_with(
+            "Power-ups are not available.", ephemeral=True
+        )
+
+    async def test_private_self_buff_confirms_then_refreshes_with_slot_two(self):
+        self.player_manager.set_item_bank("1", ["freebie", "shield"])
+        _, hub = await self._open_hub()
+
+        use = await self._click(hub, "powerups:use")
+        prompt, confirm = self._edited(use)
+        self.assertIsInstance(confirm, ItemConfirmView)
+        self.assertIn("Use 🪙 **Freebie**?", prompt)
+
+        done = await self._click(confirm, "powerups:confirm")
+        content, refreshed = self._edited(done)
+
+        self.assertEqual(self._bank("1"), ["shield"])
+        self.assertEqual(self._usages(), [("1", "freebie", None)])
+        self.assertIn("**Freebie** activated!", content)
+        self.assertIn("▶ **Active:** 🛡️ Shield", content)
+        self.assertEqual(
+            find_child(refreshed, "powerups:use").label, "⚡ Use 🛡️ Shield"
+        )
+        done.channel.send.assert_not_awaited()
+
+    async def test_public_outcome_posts_to_channel(self):
+        self.game.handle_guess(1, "Alice", "4")
+        self.player_manager.set_item_bank("1", ["boost"])
+        score_before = self.player_manager.get_player("1").score
+
+        confirm = ItemConfirmView(self.bot, "1", "boost")
+        done = await self._click(confirm, "powerups:confirm")
+
+        content, _ = self._edited(done)
+        self.assertIn("Posted to the channel", content)
+        self.assertIn("bank is empty", content)
+        public = done.channel.send.call_args.args[0]
+        self.assertIn("<@1> popped **Boost**!", public)
+        self.assertGreater(self.player_manager.get_player("1").score, score_before)
+
+    async def test_heist_confirmation_names_resolved_leader(self):
+        self.player_manager.update_score("2", 500)
+        self.player_manager.update_score("3", 100)
+        self.player_manager.set_item_bank("1", ["heist"])
+        _, hub = await self._open_hub()
+
+        prompt, confirm = self._edited(await self._click(hub, "powerups:use"))
+        self.assertIn("Fire 👑 **Heist** on **Bob**?", prompt)
+
+        done = await self._click(confirm, "powerups:confirm")
+        content, _ = self._edited(done)
+        self.assertIn("**Heist** set on Bob!", content)
+        self.assertEqual(self._usages(), [("1", "heist", "2")])
+
+    async def test_steal_opens_sorted_target_picker_and_fires_on_select(self):
+        self.player_manager.update_score("3", 300)
+        self.player_manager.update_score("2", 100)
+        self.player_manager.set_item_bank("1", ["steal"])
+        _, hub = await self._open_hub()
+
+        prompt, picker = self._edited(await self._click(hub, "powerups:use"))
+        self.assertIsInstance(picker, StealTargetSelectView)
+        self.assertIn("25%", prompt)
+        select = find_child(picker, "powerups:steal_select")
+        self.assertEqual(
+            [(o.label, o.value) for o in select.options],
+            [("Carol", "3"), ("Bob", "2")],
+        )
+
+        interaction = make_interaction(1)
+        select._values = ["2"]
+        await select.callback(interaction)
+
+        content, _ = self._edited(interaction)
+        self.assertIn("**Steal** set on Bob!", content)
+        self.assertEqual(self._usages(), [("1", "steal", "2")])
+
+        empty = StealTargetSelectView(self.bot, "1", [])
+        self.assertTrue(find_child(empty, "powerups:steal_select").disabled)
+        interaction = make_interaction(1)
+        find_child(empty, "powerups:steal_select")._values = []
+        await find_child(empty, "powerups:steal_select").callback(interaction)
+        self.assertIn("No target selected", self._edited(interaction)[0])
+
+    async def test_blocked_item_and_back_buttons_return_to_hub(self):
+        self.powerups.rest("1", self.game.daily_question_id, "4")
+        self.player_manager.set_item_bank("1", ["boost", "freebie"])
+        _, hub = await self._open_hub()
+
+        content, refreshed = self._edited(await self._click(hub, "powerups:use"))
+        self.assertIn("⚠️ You are resting today", content)
+        self.assertIsInstance(refreshed, PowerUpHubView)
+        self.assertEqual(self._bank("1"), ["boost", "freebie"])
+
+        for view, back_id in (
+            (ItemConfirmView(self.bot, "1", "boost"), "powerups:back"),
+            (
+                StealTargetSelectView(self.bot, "1", [("2", "Bob")]),
+                "powerups:steal_back",
+            ),
+        ):
+            content, back_view = self._edited(await self._click(view, back_id))
+            self.assertIsInstance(back_view, PowerUpHubView)
+            self.assertIn("▶ **Active:** 🚀 Boost", content)
+
+    async def test_discard_requires_confirmation_and_skips_to_slot_two(self):
+        self.player_manager.set_item_bank("1", ["shield", "steal"])
+        _, hub = await self._open_hub()
+
+        prompt, confirm = self._edited(await self._click(hub, "powerups:discard"))
+        self.assertIn("Discard 🛡️ **Shield** from Slot 1?", prompt)
+        self.assertEqual(self._bank("1"), ["shield", "steal"])
+        self.assertEqual(
+            find_child(confirm, "powerups:confirm").label, "🗑️ Confirm Discard"
+        )
+
+        content, _ = self._edited(await self._click(confirm, "powerups:confirm"))
+        self.assertIn("Discarded 🛡️ **Shield**", content)
+        self.assertIn("▶ **Active:** 🥷 Steal", content)
+        self.assertEqual(self._bank("1"), ["steal"])
+        self.assertEqual(self._usages(), [("1", "discard:shield", None)])
+
+    async def test_stale_confirmations_never_fire_a_different_item(self):
+        self.player_manager.set_item_bank("1", ["freebie", "heist"])
+        use_confirm = ItemConfirmView(self.bot, "1", "freebie")
+        discard_confirm = ItemConfirmView(self.bot, "1", "freebie", action="discard")
+        self.powerups.discard_active_item("1", self.game.daily_question_id)
+
+        for confirm in (use_confirm, discard_confirm):
+            content, _ = self._edited(await self._click(confirm, "powerups:confirm"))
+            self.assertIn(STALE_SLOT_MESSAGE, content)
+        self.assertEqual(self._bank("1"), ["heist"])
+        self.assertEqual(self._usages(), [("1", "discard:freebie", None)])
+
+        # A hub opened before the bank changed refuses to open a prompt.
+        hub = PowerUpHubView(self.bot, "1")
+        self.player_manager.set_item_bank("1", ["boost"])
+        content, _ = self._edited(await self._click(hub, "powerups:use"))
+        self.assertIn("Your bank changed", content)
+
+    async def test_unexpected_failure_keeps_bank_and_reports_error(self):
+        self.player_manager.set_item_bank("1", ["freebie"])
+        confirm = ItemConfirmView(self.bot, "1", "freebie")
+
+        with patch.object(
+            self.data_manager,
+            "log_powerup_usage",
+            side_effect=RuntimeError("write failed"),
+        ):
+            interaction = await self._click(confirm, "powerups:confirm")
+
+        self.assertIn("Something went wrong", self._edited(interaction)[0])
+        self.assertEqual(self._bank("1"), ["freebie"])
+        self.assertEqual(
+            getattr(self.powerups.daily_state.get("1"), "freebie_count", 0), 0
+        )
+
+    async def test_menus_handle_missing_manager(self):
+        self.player_manager.set_item_bank("1", ["freebie"])
+        hub = PowerUpHubView(self.bot, "1")
+        views = (
+            (hub, "powerups:use"),
+            (hub, "powerups:discard"),
+            (ItemConfirmView(self.bot, "1", "freebie"), "powerups:confirm"),
+            (
+                ItemConfirmView(self.bot, "1", "freebie", action="discard"),
+                "powerups:confirm",
+            ),
+        )
+        with patch.dict(self.game.managers, {}, clear=True):
+            for view, custom_id in views:
+                interaction = await self._click(view, custom_id)
+                self.assertEqual(
+                    self._edited(interaction),
+                    ("Power-ups are not available.", None),
+                )
+        self.assertEqual(self._bank("1"), ["freebie"])
 
 
 class TestQuickActionPowerupCallbacks(QuickActionTestCase):
