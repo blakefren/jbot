@@ -2,7 +2,7 @@
 
 **Status**: Implemented on `mario-kart-powerups` (Phases 0–3 Complete)
 **Date Created**: December 5, 2026
-**Last Updated**: December 12, 2026
+**Last Updated**: December 13, 2026
 
 ## Motivation & Core Framing
 
@@ -352,11 +352,30 @@ JBOT_EMOJI_SUPERBOOST="🌟"
 
 ### Future work items
 
-Additional powerup ideas inspired by MK8, to evaluate/rename later:
+Evaluation of candidate MK8-inspired power-ups to consider after gathering real-world data on the initial 7-item roster. **Next up:** `landmine` and `loot`.
 
-- obscure (squid ink): hide other player's guesses, powerups, or the question (if possible)
-- bomb (bob-omb): steal a few points from several players (at random, or around the player) at the same time
-- snatch (piranha plant): steal points from players directly ahead and behind you
-- loot (ghost): steal item (FIFO) from a random player, also untargetable for the day
-- landmine (banana): poison an incorrect guess so that players who guess it lose N points
-- shock (lightning): steal a small number of points from every other player
+| Item | Verdict | Effort | Summary |
+| --- | --- | --- | --- |
+| 🍌 `landmine` (Banana) | **Next** | Medium | Trivia-native trap-answer mindgames; no attack-cap conflict |
+| 👻 `loot` (Boo) | **Next** | Small–Med | Iconic item theft + immunity; combo chains without point inflation |
+| 🌱 `snatch` (Piranha Plant) | Later | Med–Large | Mid-pack neighbor rivalry, but requires lifting 1-attack-per-victim cap |
+| 💣 `bomb` (Bob-omb) | Cut | Med–Large | Redundant with `Pickpocket` (if random) or `Snatch` (if positional) |
+| ⚡ `shock` (Lightning) | Cut | Large | Scales poorly with server size, breaks all Shields, spams solve messages |
+| 🦑 `obscure` (Blooper) | Cut | N/A | Can't hide shared channel question per-player; `0` point EV |
+
+#### Next Candidates: Design & Implementation Proposals
+
+1. **🍌 `landmine` (Banana)** — *Poison an incorrect guess for flat `-N` / `+N` pts*:
+   - **Rules**: Forward-only (only wrong guesses submitted *after* planting trigger it — rewards early reads, no `7:59 PM` camping). Flat transfer (e.g., `-10` victim / `+10` planter), max once per victim per mine, no self-trigger, never affects streaks.
+   - **Spoiler-free planting**: Accept any trap string silently and always evaluate **correctness before landmines** in `reduce_guess`. Planting the real answer never leaks correctness, and `/admin add_answer` automatically self-heals on replay.
+   - **Implementation**: Add a nullable `payload TEXT` column to `powerup_usage` (persisting the trap text for `DailyGameSimulator` replay), fuzzy-match incoming wrong guesses via `AnswerChecker`, and add a `TextInput` modal from `PowerUpHubView` (plus an optional text arg on `/power use`).
+
+2. **👻 `loot` (Boo / Ghost)** — *Steal a rival's Slot-1 item (FIFO) + untargetable today*:
+   - **Rules**: Randomly selects a non-self rival with `len(item_bank) > 0`, pops `victim_bank[0]` into the actor's newly vacated slot (preserving `2/2` capacity and the global `1-in-circulation` `Heist` cap), and makes the actor untargetable/immune for the day. Disabled when no rival holds an item.
+   - **Visibility**: Public announcement naming the victim without revealing *which* item was stolen (e.g., *"👻 @Alice vanished into the shadows and pilfered an item from @Bob!"*), keeping the stolen item secret while explaining why `@Bob`'s slot moved and `@Alice` is untargetable.
+   - **Implementation**: No schema change. Mutate both `item_bank` rows in one `DataManager.transaction()` and log `("loot", target_user_id=victim_id)`. Replay stays simple: `DailyGameSimulator` only applies the day's untargetability/immunity (subsequent use of the stolen item logs its own `powerup_usage` row), and morning `daily_player_states.item_bank` snapshots already cover `/admin skip` rollback.
+
+#### Deferred / Cut Notes
+
+- **Multi-target steals (`snatch`, `bomb`, `shock`)**: All three conflict with the current scalar `DailyPlayerState.incoming_attack_*` fields and strict 1-incoming-attack-per-victim invariant. Respecting the cap would let one `shock` lock the server out of `Pickpocket`/`Steal`/`Heist`; lifting it requires list-based incoming attacks, multi-target persistence, Shield multi-hit rules, and a daily victim loss cap to avoid dogpiling. `snatch` (targeting active `rank - 1` and `rank + 1` neighbors at `~12–15%` each) is the only multi-target idea worth revisiting later; `bomb` is redundant, and `shock` risks server-size payout explosion and channel spam.
+- **`obscure` (Blooper)**: Discord's shared public question/hint messages cannot be hidden per-player; hiding a player's own guess list in `guess_display.py` has negligible impact and `0` direct point EV.
