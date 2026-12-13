@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch, MagicMock, call
-from google.genai import errors
+from google.genai import errors, types
 from src.core.gemini_manager import (
     DEFAULT_GEMINI_FALLBACK_MODEL,
     DEFAULT_GEMINI_MODEL,
@@ -45,8 +45,34 @@ class TestGeminiManager(unittest.TestCase):
 
         response = self.gemini_manager.generate_content("Hello")
         self.assertEqual(response, "Hello there!")
+        expected_config = types.GenerateContentConfig(
+            cache_control=types.RequestCacheControl(
+                mode=types.RequestCacheControlMode.OFF
+            )
+        )
         self.mock_client.models.generate_content.assert_called_once_with(
-            model="gemini-test", contents="Hello", config=None
+            model="gemini-test", contents="Hello", config=expected_config
+        )
+
+    def test_generate_content_preserves_generation_config_and_disables_caching(self):
+        mock_response = MagicMock()
+        mock_response.text = "Hello there!"
+        self.mock_client.models.generate_content.return_value = mock_response
+        caller_config = {"temperature": 0.3}
+
+        response = self.gemini_manager.generate_content(
+            "Hello", generation_config=caller_config
+        )
+        self.assertEqual(response, "Hello there!")
+        self.assertEqual(caller_config, {"temperature": 0.3})
+        expected_config = types.GenerateContentConfig(
+            temperature=0.3,
+            cache_control=types.RequestCacheControl(
+                mode=types.RequestCacheControlMode.OFF
+            ),
+        )
+        self.mock_client.models.generate_content.assert_called_once_with(
+            model="gemini-test", contents="Hello", config=expected_config
         )
 
     @patch("src.core.gemini_manager.time.sleep")
@@ -125,14 +151,19 @@ class TestGeminiManager(unittest.TestCase):
         result = self.gemini_manager.generate_content("Hello")
 
         self.assertEqual(result, "Fallback result")
+        expected_config = types.GenerateContentConfig(
+            cache_control=types.RequestCacheControl(
+                mode=types.RequestCacheControlMode.OFF
+            )
+        )
         self.assertEqual(
             self.mock_client.models.generate_content.call_args_list,
             [
-                call(model="gemini-test", contents="Hello", config=None),
+                call(model="gemini-test", contents="Hello", config=expected_config),
                 call(
                     model=self.gemini_manager.fallback_model,
                     contents="Hello",
-                    config=None,
+                    config=expected_config,
                 ),
             ],
         )

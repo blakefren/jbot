@@ -10,7 +10,8 @@ low-disruption (see `docs/game_design.md` for design principles).
 
 Python 3.14, `discord.py` hybrid commands (`/game`, `/power`, `/admin`),
 SQLite with raw SQL (no ORM), `unittest`, Gemini for generated content.
-Deployed to Railway from `main`.
+Deployed to Railway from `production` (promoted nightly from `main` after game
+hours).
 
 ## Where things live
 

@@ -2,6 +2,8 @@ name: Lint
 
 on:
   push:
+    branches-ignore:
+      - production
   pull_request:
     branches: [ main ]
 

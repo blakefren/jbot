@@ -1,0 +1,98 @@
+name: Promote to Production
+
+on:
+  schedule:
+    # 05:05 UTC = 21:05 PST (UTC-8) / 22:05 PDT (UTC-7) — always after game hours.
+    - cron: '5 5 * * *'
+  workflow_dispatch:
+    inputs:
+      skip_ci_check:
+        description: 'Skip verifying Lint and Python Tests passed on main (emergency hotfix only)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: promote-to-production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if main has new commits
+        id: compare
+        run: |
+          git fetch origin main production
+          MAIN_SHA=$(git rev-parse origin/main)
+          PROD_SHA=$(git rev-parse origin/production)
+
+          echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+          echo "prod_sha=$PROD_SHA" >> "$GITHUB_OUTPUT"
+
+          if [ "$MAIN_SHA" = "$PROD_SHA" ]; then
+            echo "needs_promote=false" >> "$GITHUB_OUTPUT"
+            echo "No new commits on main ($MAIN_SHA); skipping deploy." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if ! git merge-base --is-ancestor "$PROD_SHA" "$MAIN_SHA"; then
+            echo "::error::production ($PROD_SHA) is not an ancestor of main ($MAIN_SHA). Refusing to force-push."
+            exit 1
+          fi
+
+          echo "needs_promote=true" >> "$GITHUB_OUTPUT"
+          echo "Found new commits on main: $PROD_SHA..$MAIN_SHA"
+
+      - name: Verify CI passed on main
+        if: steps.compare.outputs.needs_promote == 'true' && inputs.skip_ci_check != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_SHA: ${{ steps.compare.outputs.main_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          for WORKFLOW_NAME in "Python Tests" "Lint"; do
+            RESULT=$(gh api "repos/${REPO}/actions/runs?head_sha=${MAIN_SHA}&per_page=100" \
+              --jq "[.workflow_runs[] | select(.name == \"${WORKFLOW_NAME}\")] | sort_by(.run_number) | last")
+
+            if [ -z "$RESULT" ] || [ "$RESULT" = "null" ]; then
+              echo "::error::Workflow '${WORKFLOW_NAME}' has not run for ${MAIN_SHA}."
+              exit 1
+            fi
+
+            STATUS=$(echo "$RESULT" | jq -r '.status')
+            CONCLUSION=$(echo "$RESULT" | jq -r '.conclusion')
+
+            echo "${WORKFLOW_NAME}: status=${STATUS}, conclusion=${CONCLUSION}"
+
+            if [ "$STATUS" != "completed" ] || [ "$CONCLUSION" != "success" ]; then
+              echo "::error::Workflow '${WORKFLOW_NAME}' is not green on ${MAIN_SHA} (status=${STATUS}, conclusion=${CONCLUSION})."
+              exit 1
+            fi
+          done
+
+      - name: Fast-forward production to main
+        if: steps.compare.outputs.needs_promote == 'true'
+        env:
+          MAIN_SHA: ${{ steps.compare.outputs.main_sha }}
+          PROD_SHA: ${{ steps.compare.outputs.prod_sha }}
+        run: |
+          git push origin "${MAIN_SHA}:refs/heads/production"
+          {
+            echo "Promoted \`production\` from \`${PROD_SHA:0:7}\` to \`${MAIN_SHA:0:7}\`."
+            echo ""
+            echo "Commits promoted:"
+            git log --oneline "${PROD_SHA}..${MAIN_SHA}"
+          } >> "$GITHUB_STEP_SUMMARY"

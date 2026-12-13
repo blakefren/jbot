@@ -100,7 +100,7 @@ The bot is deployed to [Railway](https://railway.app) with GitHub auto-deploys. 
 
 ### Architecture
 
-* **Code**: Railway builds the Docker image from the `main` branch on each push.
+* **Code**: Railway builds the Docker image from the `production` branch, which `.github/workflows/promote-to-production.yml` fast-forwards from `main` nightly at `05:05 UTC` (9:05 PM PST / 10:05 PM PDT) only when `main` has new green commits.
 * **Database**: Stored on a Railway volume at `/data/jbot.db`. On startup, `entrypoint.sh` uses an existing local DB as-is; otherwise it restores the latest replica from the bucket, and refuses to start an empty database if the bucket cannot be reached (see Bootstrapping below). On shutdown/crash, Litestream has already been streaming WAL changes continuously. There is no separate nightly backup; Litestream replication is the backup.
 * **Datasets**: `entrypoint.sh` runs `scripts/sync_datasets.py`; when S3 settings are configured, missing files are downloaded into `JBOT_DATASETS_DIR/datasets/`. Existing local files are skipped. Local development still requires manually downloaded datasets; see [Datasets](#datasets).
 * **Replication**: Litestream streams WAL changes to a Railway Bucket (S3-compatible) in real time.
@@ -153,7 +153,7 @@ Litestream replicates from whichever database was started.
 
 * **View logs**: `railway logs`
 * **SSH into container**: `railway ssh`
-* Railway auto-deploys on push to `main`.
+* Railway auto-deploys from `production` (promoted nightly from `main` after game hours). To deploy immediately, run the **Promote to Production** workflow manually via `workflow_dispatch` in GitHub Actions.
 
 ## Database
 

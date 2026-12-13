@@ -48,10 +48,14 @@ class GeminiManager:
             text: The prompt text.
             generation_config: Optional configuration for generation (e.g., temperature).
         """
-        # Convert generation_config dict to GenerateContentConfig if provided
-        config = None
-        if generation_config:
-            config = types.GenerateContentConfig(**generation_config)
+        # Disable implicit cache writes by default; this bot makes a few
+        # single-turn calls per day and does not benefit from caching.
+        config_kwargs = dict(generation_config) if generation_config else {}
+        config_kwargs.setdefault(
+            "cache_control",
+            types.RequestCacheControl(mode=types.RequestCacheControlMode.OFF),
+        )
+        config = types.GenerateContentConfig(**config_kwargs)
 
         max_attempts = len(_RETRY_DELAYS) + 1
         last_error = None
