@@ -623,6 +623,11 @@ class PowerUpManager(BaseManager):
         item = bank[0]
         if expected_item is not None and item != expected_item:
             raise PowerUpError(STALE_SLOT_MESSAGE)
+        if target_id is not None and item != "steal":
+            raise PowerUpError(
+                f"{self.item_name(item)} does not take a target — only "
+                f"{self.item_name('steal')} lets you choose a rival."
+            )
         resolved_target_id: str | None = None
         target_name = ""
 

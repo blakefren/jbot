@@ -89,3 +89,10 @@ Done in this pass: live/replay parity tests moved onto real SQLite (fixing seven
 - `build_game_stack` (`tests/src/cogs/_game_stack.py`) builds a real in-memory DB with `DataManager`, `PlayerManager` and a real `GameRunner` with `PowerUpManager`. `ConfigReader` and the question selector are doubles. It optionally enables seasons and starts the day, and imports `make_config` from `_powerup_helpers.py`. Seven files use it: `test_admin`, `test_admin_add_answer`, `test_game`, `test_power`, `test_quick_actions`, `test_trivia` and `test_discord`.
 - `RealStack` / `make_stack` (`tests/src/core/_powerup_helpers.py`) is a lighter version: DB, `DataManager` and `PlayerManager`, with seeded players (score, streak) and today's daily question, and no `GameRunner`. It also offers `mark_answered_today`, `answer_on_earlier_day`, `send_hint` and `usages()`; `players[...]` re-reads each player from the DB. Six files use it: `test_powerup`, `test_powerup_late_day`, `test_powerup_overnight_retro`, `test_retaliation_blocking`, `test_guess_handler` and `test_guess_handler_alternatives`.
 - Not consolidated: `test_action_parity`, `test_add_answer_jinx_steal_regression`, `test_live_replay_parity`, `test_gamerunner_format`, `test_game_runner` and `test_season_manager_integration` each keep their own inline setUp. Moving them onto these helpers is a reasonable later cleanup.
+
+## 2026-12-12 Update
+
+Mystery Box power-ups cutover (Phases 1–3 on `mario-kart-powerups`):
+
+- Retired streak-cost `jinx`/`insure`, overnight preloads (`hydrate_pending_powerups`, superseding Fix first #4 above), and retaliation blocking.
+- Added 2-slot FIFO `item_bank` persistence on `players` and `daily_player_states` (with startup auto-migration, skip rollback, and season-reset clearing), unified `ordinary_points` scoring across all percentage modifiers, and the private `PowerUpHubView` Discord HUD + `/power items|use|discard` commands.

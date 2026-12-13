@@ -573,6 +573,12 @@ async def _discard_active_item(
     except PowerUpError as e:
         await _show_powerup_hub(bot, interaction, player_id, f"⚠️ {e}")
         return
+    except Exception as e:
+        logging.error(f"Error discarding power-up: {e}")
+        await _show_powerup_hub(
+            bot, interaction, player_id, "❌ Something went wrong. Please try again."
+        )
+        return
     await _show_powerup_hub(bot, interaction, player_id, str(outcome))
 
 

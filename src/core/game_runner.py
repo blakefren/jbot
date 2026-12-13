@@ -304,7 +304,7 @@ class GameRunner:
         Tries to generate a hint if the current question has no hint set.
 
         Used by the reminder task to recover from a hint generation failure that
-        occurred at morning/preload time. Persists the new hint to the DB on
+        occurred at morning preparation time. Persists the new hint to the DB on
         success.
 
         Note: This is a blocking call. Callers from async tasks should wrap it
@@ -566,9 +566,9 @@ class GameRunner:
         # 1. Fetch all events for the day
         events = self._fetch_daily_events(self.daily_question_id)
 
-        # Use the pre-hydration snapshot so that preload events are replayed
-        # with the original (pre-cost-deduction) streak.  If no snapshot exists
-        # (e.g. very old session), fall back to current player state.
+        # Use the start-of-day snapshot so events are replayed against
+        # pre-question scores and streaks. If no snapshot exists (e.g. very old
+        # session), fall back to current player state.
         snapshot = self.data_manager.get_daily_snapshot(self.daily_question_id)
         initial_players = (
             snapshot if snapshot is not None else self.data_manager.get_all_players()

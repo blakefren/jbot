@@ -354,7 +354,7 @@ class DiscordBot(commands.Bot):
             logging.warning("Reminder task: No daily question set, skipping reminder.")
             return
 
-        # Attempt hint regeneration if it failed at morning/preload time
+        # Attempt hint regeneration if it failed at morning preparation time
         if not self.game.daily_q.hint:
             try:
                 await asyncio.to_thread(self.game.regenerate_hint_if_missing)

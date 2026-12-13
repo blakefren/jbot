@@ -529,20 +529,21 @@ class TestPowerUpHub(QuickActionTestCase):
 
     async def test_unexpected_failure_keeps_bank_and_reports_error(self):
         self.player_manager.set_item_bank("1", ["freebie"])
-        confirm = ItemConfirmView(self.bot, "1", "freebie")
+        for action in ("use", "discard"):
+            with self.subTest(action=action):
+                confirm = ItemConfirmView(self.bot, "1", "freebie", action=action)
+                with patch.object(
+                    self.data_manager,
+                    "log_powerup_usage",
+                    side_effect=RuntimeError("write failed"),
+                ):
+                    interaction = await self._click(confirm, "powerups:confirm")
 
-        with patch.object(
-            self.data_manager,
-            "log_powerup_usage",
-            side_effect=RuntimeError("write failed"),
-        ):
-            interaction = await self._click(confirm, "powerups:confirm")
-
-        self.assertIn("Something went wrong", self._edited(interaction)[0])
-        self.assertEqual(self._bank("1"), ["freebie"])
-        self.assertEqual(
-            getattr(self.powerups.daily_state.get("1"), "freebie_count", 0), 0
-        )
+                self.assertIn("Something went wrong", self._edited(interaction)[0])
+                self.assertEqual(self._bank("1"), ["freebie"])
+                self.assertEqual(
+                    getattr(self.powerups.daily_state.get("1"), "freebie_count", 0), 0
+                )
 
     async def test_menus_handle_missing_manager(self):
         self.player_manager.set_item_bank("1", ["freebie"])

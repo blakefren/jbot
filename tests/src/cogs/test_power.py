@@ -154,6 +154,16 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player_manager.get_item_bank("123"), ["steal"])
         self.assertEqual(self._usages(), [])
 
+        self.bot.send_message.reset_mock()
+        self.player_manager.set_item_bank("123", ["heist"])
+        await self.cog.use.callback(self.cog, self.ctx, target=SimpleNamespace(id=456))
+        self.assertIn(
+            "does not take a target", self.bot.send_message.await_args.args[0]
+        )
+        self.assertTrue(self.bot.send_message.await_args.kwargs["ephemeral"])
+        self.assertEqual(self.player_manager.get_item_bank("123"), ["heist"])
+        self.assertEqual(self._usages(), [])
+
         self.ctx.interaction = None
         self.ctx.channel.send = AsyncMock()
         self.player_manager.set_item_bank("123", [])

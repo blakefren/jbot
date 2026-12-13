@@ -12,6 +12,7 @@ from src.cogs.quick_actions import (
     AddAnswerConfirmationView,
     AddAnswerModal,
     AnswerModal,
+    ItemConfirmView,
     RefundModal,
     RestConfirmationView,
     SkipConfirmationView,
@@ -253,6 +254,73 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(slash[0]), 1)
         self.assertIn("**Steal** landed on <@202>", slash[0][0])
         self.assertEqual(slash[1], ["boost"])
+
+    async def _run_item_confirm(
+        self, route: str, action: str, bank: list[str], actor_answered: bool = False
+    ):
+        db, data_manager, player_manager, game = self._make_stack()
+        if actor_answered:
+            game.handle_guess(101, "Attacker", "4")
+        player_manager.set_item_bank("101", list(bank))
+        bot = SimpleNamespace(game=game, send_message=AsyncMock())
+        try:
+            if route == "slash":
+                cog = Power(bot)
+                ctx = MagicMock()
+                ctx.author.id = 101
+                ctx.interaction = MagicMock()
+                if action == "discard":
+                    await cog.discard.callback(cog, ctx)
+                else:
+                    await cog.use.callback(cog, ctx)
+                public = [
+                    call.args[0]
+                    for call in bot.send_message.await_args_list
+                    if not call.kwargs.get("ephemeral", False)
+                ]
+            else:
+                view = ItemConfirmView(bot, "101", bank[0], action=action)
+                button = next(
+                    child
+                    for child in view.children
+                    if getattr(child, "custom_id", None) == "powerups:confirm"
+                )
+                interaction = self._interaction(101)
+                await button.callback(interaction)
+                public = [
+                    call.args[0] for call in interaction.channel.send.await_args_list
+                ]
+
+            return (
+                public,
+                player_manager.get_item_bank("101"),
+                self._game_snapshot(data_manager, player_manager, game),
+            )
+        finally:
+            db.close()
+
+    async def test_use_item_confirm_slash_and_menu_outcomes_match(self):
+        for item, actor_answered, expected_public in (
+            ("shield", False, 0),
+            ("boost", True, 1),
+        ):
+            with self.subTest(item=item, actor_answered=actor_answered):
+                slash = await self._run_item_confirm(
+                    "slash", "use", [item, "freebie"], actor_answered=actor_answered
+                )
+                button = await self._run_item_confirm(
+                    "button", "use", [item, "freebie"], actor_answered=actor_answered
+                )
+                self.assertEqual(button, slash)
+                self.assertEqual(len(slash[0]), expected_public)
+                self.assertEqual(slash[1], ["freebie"])
+
+    async def test_discard_slash_and_menu_outcomes_match(self):
+        slash = await self._run_item_confirm("slash", "discard", ["shield", "heist"])
+        button = await self._run_item_confirm("button", "discard", ["shield", "heist"])
+        self.assertEqual(button, slash)
+        self.assertEqual(slash[0], [])
+        self.assertEqual(slash[1], ["heist"])
 
     async def _run_refund(self, use_button: bool):
         db, data_manager, player_manager, game = self._make_stack()

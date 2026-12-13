@@ -1,8 +1,8 @@
 # Mystery Box Power-Ups & Streak Soft-Cap — Design Plan
 
-**Status**: Final Spec — Ready to Commit & Implement (Branch: `mario-kart-powerups`)
+**Status**: Implemented on `mario-kart-powerups` (Phases 0–3 Complete)
 **Date Created**: December 5, 2026
-**Last Updated**: December 6, 2026
+**Last Updated**: December 12, 2026
 
 ## Motivation & Core Framing
 
@@ -221,8 +221,8 @@ Evening Reveal (EveningActionView):
   - Choosing any other item edits in-place to a 1-line confirmation (`[ Confirm ]` · `[ ← Back ]`, naming the resolved leader target for `👑 Heist`).
 - **Overnight (`/power` when no active question)**: Displays your current bank (including tonight's `8:00 PM` drop) with action buttons disabled (`"Items unlock at 8:00 AM when the next question posts"`).
 - **Hybrid Slash Commands (`src/cogs/power.py`)**:
-  - `/power`: Opens `PowerUpHubView`.
-  - `/power use [target:@member]`: Fires `Slot 1` directly (`target` required only when `Slot 1` is `🥷 Steal`).
+  - `/power items`: Opens `PowerUpHubView` (DMs the bank text for prefix commands).
+  - `/power use [target:@member]`: Fires `Slot 1` directly (`target` accepted only when `Slot 1` is `🥷 Steal`).
   - `/power discard`: Discards `Slot 1`.
   - `/power rest`: Unchanged.
 
@@ -324,16 +324,16 @@ JBOT_EMOJI_SUPERBOOST="🌟"
 
 1. **Phase 0 (Done on `main`) — Exponential Streak Soft-Cap + `jinx_late` Cleanup**:
    - Shipped in `1afe2c1` and `0bcff26`.
-2. **Phase 1 (`mario-kart-powerups`) — Mystery Box Reducer, Unified Scoring & Simulation**:
+2. **Phase 1 (Done — `0d071f2`) — Mystery Box Reducer, Unified Scoring & Simulation**:
    - Implement the 7-item sliding FIFO mechanics, `ordinary_points` base (including additive Crowd Wisdom), `1-in-circulation` `Heist` cap, participant drops, and `💔` bank clears in `DailyPlayerState`, `DailyGameReducer`, and `scripts/simulate_powerups.py`.
    - Re-run `scripts/simulate_powerups_viz.ipynb` to validate drop weights, combo rates, and score balance across tiers.
-3. **Phase 2 (`mario-kart-powerups`) — Schema, `DataManager` & `PowerUpManager` (+ Preload & Legacy Removal)**:
+3. **Phase 2 (Done — `5b76239`) — Schema, `DataManager` & `PowerUpManager` (+ Preload & Legacy Removal)**:
    - Add `item_bank` to `players` and `daily_player_states` + `db/update_schema.py` migration.
    - Replace `jinx`/`insure`/preload/retaliation code with sliding FIFO consumption, `Discard`, `8:00 PM` 3-step participant settlement, season-reset bank clear, and skip rollback.
    - Update live/replay parity and transaction rollback test suites.
-4. **Phase 3 (`mario-kart-powerups`) — Discord `❓ Power-ups` HUD, Docs & Principles**:
+4. **Phase 3 (Done — `6138b56` + close-out) — Discord `❓ Power-ups` HUD, Docs & Principles**:
    - Build `PowerUpHubView` + target/confirm sub-views in `src/cogs/quick_actions.py`, strip `EveningActionView` down to `⚙️ Admin`, and update `/power` commands in `src/cogs/power.py`.
-   - Update `docs/game_design.md` ("Core Game vs. Action Economy" principles), `docs/powerup_mechanics.md`, and `docs/player_guide.md`.
+   - Update `docs/game_design.md` ("Core Game vs. Action Economy" principles), `docs/powerup_mechanics.md`, `docs/player_guide.md`, `README.md`, and `.agents/skills/powerup-change/SKILL.md`.
 
 ### Codebase Traps & Implementation Notes
 

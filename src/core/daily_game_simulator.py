@@ -145,9 +145,8 @@ class DailyGameSimulator:
         player = self.initial_player_states.get(user_id)
         initial_streak = player.answer_streak if player else 0
 
-        # Streak costs paid before answering (jinx, insure; including overnight preloads)
-        # shorten the streak this answer is scored against. streak_delta only holds
-        # power-up costs here: the +1 for answering is applied after this point.
+        # Apply any prior streak_delta recorded on this round before scoring
+        # today's answer (+1 for answering is applied after this point).
         initial_streak = max(0, initial_streak + state.streak_delta)
 
         streak_length = initial_streak + 1

@@ -278,6 +278,13 @@ class TestPowerUpManager(unittest.TestCase):
         # Bank untouched on every rejected call
         self.assertEqual(self.pm.get_player_bank("p1"), ["steal"])
 
+        # Non-steal items reject an explicit target_id without consuming Slot 1
+        for non_steal in ("freebie", "heist"):
+            self.stack.player_manager.set_item_bank("p1", [non_steal])
+            with self.assertRaisesRegex(PowerUpError, "does not take a target"):
+                self.pm.use_active_item("p1", self.qid, target_id="p2")
+            self.assertEqual(self.pm.get_player_bank("p1"), [non_steal])
+
     def test_pickpocket_uses_recent_active_pool_and_heist_pierces_shield(self):
         self.stack.player_manager.set_item_bank("p1", ["shield"])
         self.pm.use_active_item("p1", self.qid)
