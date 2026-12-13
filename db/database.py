@@ -62,6 +62,7 @@ class Database:
         self._connect()
         self._create_tables()
         self._ensure_event_sequence_columns()
+        self._ensure_item_bank_columns()
 
     @contextmanager
     def transaction(self):
@@ -122,6 +123,17 @@ class Database:
                 with self.conn:
                     self.conn.execute(
                         f"ALTER TABLE {table} ADD COLUMN event_sequence INTEGER"
+                    )
+
+    def _ensure_item_bank_columns(self):
+        for table in ("players", "daily_player_states"):
+            columns = {
+                row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")
+            }
+            if columns and "item_bank" not in columns:
+                with self.conn:
+                    self.conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN item_bank TEXT NOT NULL DEFAULT '[]'"
                     )
 
     def _connect(self):

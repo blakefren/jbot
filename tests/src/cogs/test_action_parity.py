@@ -12,11 +12,11 @@ from src.cogs.quick_actions import (
     AddAnswerConfirmationView,
     AddAnswerModal,
     AnswerModal,
-    InsureConfirmationView,
-    JinxSelectView,
+    ItemConfirmView,
     RefundModal,
     RestConfirmationView,
     SkipConfirmationView,
+    StealTargetSelectView,
 )
 from src.cogs.trivia import Trivia
 from src.core.data_manager import DataManager
@@ -167,24 +167,8 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 button = await self._run_answer(True, guess)
                 self.assertEqual(button, slash)
 
-    async def _run_power(
-        self,
-        route: str,
-        action: str,
-        target_answered: bool = False,
-        actor_answered: bool = False,
-        overnight: bool = False,
-    ):
+    async def _run_rest(self, route: str):
         db, data_manager, player_manager, game = self._make_stack()
-        if overnight:
-            game.daily_q = None
-            game.daily_question_id = None
-        else:
-            if target_answered:
-                game.handle_guess(202, "Target", "4")
-            if actor_answered:
-                game.handle_guess(101, "Attacker", "4")
-
         bot = SimpleNamespace(game=game, send_message=AsyncMock())
         try:
             if route == "slash":
@@ -192,19 +176,12 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 ctx = MagicMock()
                 ctx.author.id = 101
                 ctx.interaction = MagicMock()
-                if action == "rest":
-                    await cog.rest.callback(cog, ctx)
-                elif action == "insure":
-                    await cog.insure.callback(cog, ctx)
-                else:
-                    target = SimpleNamespace(id=202)
-                    await getattr(cog, action).callback(cog, ctx, target=target)
-
+                await cog.rest.callback(cog, ctx)
                 messages = [
                     (call.args[0], not call.kwargs.get("ephemeral", False))
                     for call in bot.send_message.await_args_list
                 ]
-            elif action == "rest":
+            else:
                 view = RestConfirmationView(bot)
                 button = next(
                     child
@@ -217,86 +194,133 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                     (interaction.channel.send.call_args.args[0], True),
                     (interaction.followup.send.call_args.args[0], False),
                 ]
-            elif action == "insure":
-                view = InsureConfirmationView(bot)
-                button = next(
-                    child
-                    for child in view.children
-                    if getattr(child, "custom_id", None) == "insure_confirm"
-                )
-                interaction = self._interaction(101)
-                await button.callback(interaction)
-                messages = [
-                    (
-                        interaction.edit_original_response.call_args.kwargs["content"],
-                        False,
-                    )
-                ]
-            else:
-                view = JinxSelectView(bot, "101")
-                select = next(
-                    child
-                    for child in view.children
-                    if getattr(child, "custom_id", None) == "jinx_string_select"
-                )
-                self.assertIn("202", [option.value for option in select.options])
-                select._values = ["202"]
-                interaction = self._interaction(101)
-                await select.callback(interaction)
-                if interaction.channel.send.await_count:
-                    messages = [(interaction.channel.send.call_args.args[0], True)]
-                else:
-                    messages = [
-                        (
-                            interaction.edit_original_response.call_args.kwargs[
-                                "content"
-                            ],
-                            False,
-                        )
-                    ]
 
-            pending = tuple(
-                (row["user_id"], row["powerup_type"], row["target_user_id"])
-                for row in data_manager.get_pending_powerups()
-            )
-            snapshot = (
-                self._game_snapshot(data_manager, player_manager, game)
-                if not overnight
-                else pending
-            )
-            return messages, snapshot
+            return messages, self._game_snapshot(data_manager, player_manager, game)
         finally:
             db.close()
 
-    async def test_jinx_slash_and_button_outcomes_match(self):
-        action = "jinx"
-        for target_answered in (False, True):
-            with self.subTest(action=action, target_answered=target_answered):
-                slash = await self._run_power("slash", action, target_answered)
-                button = await self._run_power("button", action, target_answered)
-                self.assertEqual(button, slash)
-
-    async def test_insure_slash_and_button_outcomes_match(self):
-        for actor_answered, overnight in ((False, False), (True, False), (False, True)):
-            with self.subTest(actor_answered=actor_answered, overnight=overnight):
-                slash = await self._run_power(
-                    "slash",
-                    "insure",
-                    actor_answered=actor_answered,
-                    overnight=overnight,
-                )
-                button = await self._run_power(
-                    "button",
-                    "insure",
-                    actor_answered=actor_answered,
-                    overnight=overnight,
-                )
-                self.assertEqual(button, slash)
-
     async def test_rest_slash_and_button_outcomes_match(self):
-        slash = await self._run_power("slash", "rest", False)
-        button = await self._run_power("button", "rest", False)
+        slash = await self._run_rest("slash")
+        button = await self._run_rest("button")
         self.assertEqual(button, slash)
+
+    async def _run_use_steal(self, route: str):
+        db, data_manager, player_manager, game = self._make_stack()
+        game.handle_guess(202, "Target", "4")
+        player_manager.set_item_bank("101", ["steal", "boost"])
+        bot = SimpleNamespace(game=game, send_message=AsyncMock())
+        try:
+            if route == "slash":
+                cog = Power(bot)
+                ctx = MagicMock()
+                ctx.author.id = 101
+                ctx.interaction = MagicMock()
+                await cog.use.callback(cog, ctx, target=SimpleNamespace(id=202))
+                public = [
+                    call.args[0]
+                    for call in bot.send_message.await_args_list
+                    if not call.kwargs.get("ephemeral", False)
+                ]
+            else:
+                view = StealTargetSelectView(
+                    bot,
+                    "101",
+                    game.managers["powerup"].get_valid_steal_targets("101"),
+                )
+                select = next(
+                    child
+                    for child in view.children
+                    if getattr(child, "custom_id", None) == "powerups:steal_select"
+                )
+                select._values = ["202"]
+                interaction = self._interaction(101)
+                await select.callback(interaction)
+                public = [
+                    call.args[0] for call in interaction.channel.send.await_args_list
+                ]
+
+            return (
+                public,
+                player_manager.get_item_bank("101"),
+                self._game_snapshot(data_manager, player_manager, game),
+            )
+        finally:
+            db.close()
+
+    async def test_use_slash_and_power_ups_menu_outcomes_match(self):
+        slash = await self._run_use_steal("slash")
+        button = await self._run_use_steal("button")
+        self.assertEqual(button, slash)
+        self.assertEqual(len(slash[0]), 1)
+        self.assertIn("**Steal** landed on <@202>", slash[0][0])
+        self.assertEqual(slash[1], ["boost"])
+
+    async def _run_item_confirm(
+        self, route: str, action: str, bank: list[str], actor_answered: bool = False
+    ):
+        db, data_manager, player_manager, game = self._make_stack()
+        if actor_answered:
+            game.handle_guess(101, "Attacker", "4")
+        player_manager.set_item_bank("101", list(bank))
+        bot = SimpleNamespace(game=game, send_message=AsyncMock())
+        try:
+            if route == "slash":
+                cog = Power(bot)
+                ctx = MagicMock()
+                ctx.author.id = 101
+                ctx.interaction = MagicMock()
+                if action == "discard":
+                    await cog.discard.callback(cog, ctx)
+                else:
+                    await cog.use.callback(cog, ctx)
+                public = [
+                    call.args[0]
+                    for call in bot.send_message.await_args_list
+                    if not call.kwargs.get("ephemeral", False)
+                ]
+            else:
+                view = ItemConfirmView(bot, "101", bank[0], action=action)
+                button = next(
+                    child
+                    for child in view.children
+                    if getattr(child, "custom_id", None) == "powerups:confirm"
+                )
+                interaction = self._interaction(101)
+                await button.callback(interaction)
+                public = [
+                    call.args[0] for call in interaction.channel.send.await_args_list
+                ]
+
+            return (
+                public,
+                player_manager.get_item_bank("101"),
+                self._game_snapshot(data_manager, player_manager, game),
+            )
+        finally:
+            db.close()
+
+    async def test_use_item_confirm_slash_and_menu_outcomes_match(self):
+        for item, actor_answered, expected_public in (
+            ("shield", False, 0),
+            ("boost", True, 1),
+        ):
+            with self.subTest(item=item, actor_answered=actor_answered):
+                slash = await self._run_item_confirm(
+                    "slash", "use", [item, "freebie"], actor_answered=actor_answered
+                )
+                button = await self._run_item_confirm(
+                    "button", "use", [item, "freebie"], actor_answered=actor_answered
+                )
+                self.assertEqual(button, slash)
+                self.assertEqual(len(slash[0]), expected_public)
+                self.assertEqual(slash[1], ["freebie"])
+
+    async def test_discard_slash_and_menu_outcomes_match(self):
+        slash = await self._run_item_confirm("slash", "discard", ["shield", "heist"])
+        button = await self._run_item_confirm("button", "discard", ["shield", "heist"])
+        self.assertEqual(button, slash)
+        self.assertEqual(slash[0], [])
+        self.assertEqual(slash[1], ["heist"])
 
     async def _run_refund(self, use_button: bool):
         db, data_manager, player_manager, game = self._make_stack()

@@ -2,10 +2,14 @@ import sqlite3
 import os
 
 
-def get_db_connection():
+def _normalize_table_name(raw_name: str) -> str:
+    return raw_name.strip().strip("\"'`[]")
+
+
+def get_db_connection(db_path: str | None = None):
     """Establishes a connection to the database."""
-    db_path = os.path.join(os.path.dirname(__file__), "jbot.db")
-    return sqlite3.connect(db_path)
+    resolved = db_path or os.path.join(os.path.dirname(__file__), "jbot.db")
+    return sqlite3.connect(resolved)
 
 
 def get_current_schema(conn):
@@ -33,12 +37,12 @@ def parse_schema(schema_sql):
             # This parsing is simplistic and might need to be more robust
             try:
                 if "IF NOT EXISTS" in statement:
-                    table_name = (
-                        statement.split("IF NOT EXISTS ")[1].split(" (")[0].strip()
+                    table_name = _normalize_table_name(
+                        statement.split("IF NOT EXISTS ")[1].split(" (")[0]
                     )
                 else:
-                    table_name = (
-                        statement.split("CREATE TABLE ")[1].split(" (")[0].strip()
+                    table_name = _normalize_table_name(
+                        statement.split("CREATE TABLE ")[1].split(" (")[0]
                     )
 
                 # Normalize by removing comments and standardizing whitespace
@@ -133,7 +137,9 @@ def main():
     for schema in current_schema_list:
         try:
             # This parsing is simplistic and might need to be more robust
-            table_name = schema.split("CREATE TABLE")[1].lstrip().split("(")[0].strip()
+            table_name = _normalize_table_name(
+                schema.split("CREATE TABLE")[1].lstrip().split("(")[0]
+            )
             current_tables.add(table_name)
         except IndexError:
             continue
@@ -149,11 +155,11 @@ def main():
             try:
                 table_name_part = statement.split("CREATE TABLE")[1]
                 if "IF NOT EXISTS" in table_name_part:
-                    table_name = (
-                        table_name_part.split("IF NOT EXISTS")[1].split("(")[0].strip()
+                    table_name = _normalize_table_name(
+                        table_name_part.split("IF NOT EXISTS")[1].split("(")[0]
                     )
                 else:
-                    table_name = table_name_part.split("(")[0].strip()
+                    table_name = _normalize_table_name(table_name_part.split("(")[0])
 
                 if table_name not in current_tables:
                     new_tables_sql.append(statement + ";")

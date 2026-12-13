@@ -6,7 +6,7 @@ jbot is a daily group trivia game for a small, recurring community of players �
 
 The game is designed to reward **consistency over any single brilliant performance**. A player who answers correctly every day — even slowly, even after the hint — will outperform an irregular player who occasionally nails it first-try and fast. Streaks are the primary mechanism for this: they accumulate value over time and make every player's daily participation feel meaningful.
 
-Power-ups layer a competitive, strategic dimension on top of that baseline. They give skilled or daring players ways to extend their advantage — or close the gap on leaders — while never being so powerful that they override the core streak economy.
+Power-ups layer party-game chaos on top of that baseline. Every player who shows up earns a free, random **❓ Mystery Box** each evening; what's inside is weighted by standings, so leaders get small perks and defense while trailing players get the big comeback items. Power-ups are a strategic side-track — they can swing a day, but never override the core trivia and streak economy.
 
 ---
 
@@ -20,41 +20,62 @@ Every other mechanic exists to make the trivia more engaging, not to replace it.
 
 No single bonus is large enough to overcome a multi-week streak advantage. The highest single-question bonus a player can earn is meaningful, but not insurmountable. Players who show up every day build a durable advantage.
 
-### 3. Every day is a fresh decision
+### 3. Separate the core game from the action economy
+
+The **core game** (trivia + streaks) and the **action economy** (power-ups) never compete for the same resource:
+
+- **Core game**: answering accurately, quickly, and consistently builds your daily points and your streak. Streaks are never spent as currency.
+- **Action economy**: every daily participant — solvers, wrong guessers, and resters — rolls one Mystery Box at the answer reveal, at zero point or streak cost.
+
+This replaced the earlier streak-currency design (`jinx` / `insure` paid in streak days), where spending a streak day early in a season cost far more in lost future streak bonus than the power-up could ever return. Rational play under that design meant weeks of silence followed by a month-end fire sale.
+
+### 4. Every day is a fresh decision
 
 Even with their streak on the line, players make interesting decisions each day:
 
 - *Do I guess before the hint and risk burning tries?*
 - *Do I rest today to protect my streak and bank a multiplier?*
-- *Is today a good day to use jinx or insure — or should I preload one tonight before the next question?*
+- *Do I fire my Steal at the leader now, or wait to see who solves?*
+- *Is my Active item worth holding, or should I discard it to reach the one On Deck?*
 
 These decisions create engagement beyond the question itself.
 
-### 4. Maximize player agency
+### 5. Maximize player agency
 
-Players have as much control as possible within each day. Guesses are unlimited — the only penalty for wrong answers is a smaller try bonus. Power-ups can target any registered player, including those who have already answered. Players can even preload power-ups overnight, locking in their strategy before the next question is revealed.
+Players have as much control as possible within each day. Guesses are unlimited — the only penalty for wrong answers is a smaller try bonus. Items can be used at any time while the question is live, before or after solving, and attacks can target players who have already answered. Players hold up to two items and can fire both on the same day.
 
-### 5. The game is social and competitive
+### 6. Fresh, scarce items (no hoarding)
+
+Each player holds at most **2 items** in a FIFO queue (Active → On Deck). A new drop pushes the oldest unused item off the front, so every item gets about two days of shelf life. Banks clear when a streak breaks, and reset each season. This keeps casual players' banks fresh, prevents stockpiling rare items for a month-end blitz, and makes "use it or lose it" a daily consideration.
+
+### 7. No timing manipulation (Early ≡ Late)
+
+Every percentage effect — rest, Boost, Superboost, steals, and Crowd Wisdom — is calculated from the same base: the player's **daily points** (`ordinary_points` = base + try + before-hint + fastest + streak). Effects never multiply each other, and bonus points from items or rest can never be stolen. Using an item before or after solving produces the same score, so there is no reason to camp until the last minute.
+
+### 8. Natural rubber-banding
+
+Two mechanisms keep the race close without punishing leaders for playing well:
+
+- **Soft-capped streaks**: the streak bonus grows with diminishing returns toward `+50/day`, so an unbroken streak is a cushion, not a runaway.
+- **Rank-weighted Mystery Boxes**: the front of the pack rolls mostly Freebies and Shields; the back of the pack rolls Steals, Boosts, Superboosts, and the server's single **👑 Heist**, which auto-targets the leader and pierces Shield.
+
+### 9. The game is social and competitive
 
 All gameplay happens in a single public channel by design. Players see each other reaching the answer in real time. Power-up effects play out publicly. Leaderboard standings shift throughout the day. The channel is meant to generate conversation — celebration, commiseration, and trash talk are all part of the experience.
 
-### 6. Fun for players who are bad at trivia
+### 10. Fun for players who are bad at trivia
 
-Speed and knowledge aren't everything. The fastest, most knowledgeable players are also the biggest targets for power-ups — their large streaks and bonuses make them attractive marks for jinx. The hint is designed to get players one step away from the right answer, not just to confirm they already know it. Season resets level the playing field periodically, giving less consistent or frankly weaker trivia players a fresh shot at the top. A player doesn't need to be brilliant to be competitive; they need to be consistent and strategic.
+Speed and knowledge aren't everything. The fastest, most knowledgeable players are also the biggest targets — their large daily point totals make them lucrative marks for steals, and the back of the pack rolls the strongest items. The hint is designed to get players one step away from the right answer, not just to confirm they already know it. Season resets level the playing field periodically. A player doesn't need to be brilliant to be competitive; they need to be consistent and strategic.
 
-### 7. Power-ups have meaningful costs
+### 11. Attacks carry risk
 
-All power-ups require the player to give something up. Rest freezes your streak — no increment today. Jinx and Insure spend streak days directly, which also lowers future daily streak bonuses. This prevents power-ups from being "obviously good" choices and keeps their usage interesting.
+A forward attack (fired before the target solves) can whiff — if the target rests or never solves, the item is spent for nothing. Retroactive attacks (target already solved) are guaranteed but give the target no chance to respond. Each player can be attacked only once per day, so attackers also race each other for the best target.
 
-### 8. Attacking players take on risk
+### 12. Public when points move
 
-Jinx can whiff — if the target never answers or rests, the attacker still paid upfront streak days (recovering only the whiff refund at end of day). This keeps forward jinxes a genuine risk-reward call.
+When points change hands, the outcome is announced publicly: steals, deflections, whiffs, and late Boosts all post a one-line channel message. Actions that don't move points yet stay private — drops, Shields, early self-buffs, and forward attacks confirm only to the player until they resolve. This keeps the game legible without leaking strategy.
 
-### 9. Transparency over secrecy for effects
-
-When a power-up takes effect — a jinx transfers points, a rest cancels an attack — the outcome is announced publicly. Everyone sees what happened, even if they don't know who launched the attack. This keeps the game feel fair and legible.
-
-### 10. Retroactive corrections don't distort history
+### 13. Retroactive corrections don't distort history
 
 Admins can add accepted answers after the fact. When they do, all scores for that day are recalculated as if the new answer had always been valid. Players who were robbed of credit get it retroactively. No manual adjustments needed.
 
@@ -64,11 +85,11 @@ Admins can add accepted answers after the fact. When they do, all scores for tha
 
 ### Morning
 
-The question is posted to the game channel. The leaderboard is posted simultaneously. Players are @-mentioned with a morning ping.
+The question is posted to the game channel with **Answer**, **❓ Power-ups**, **😴 Rest**, and **⚙️ Admin** buttons. The leaderboard is posted simultaneously. Players are @-mentioned with a morning ping.
 
 ### Guessing
 
-Players submit guesses at any time. Each guess is private — only the guesser sees their correct/incorrect feedback. When a player answers correctly, a **public announcement** is made: the player's name, how many tries it took, and the points they earned. The standings shift in real-time throughout the day.
+Players submit guesses at any time. Each guess is private — only the guesser sees their correct/incorrect feedback. When a player answers correctly, a **public announcement** is made: the player's name, how many tries it took, and the points they earned (including any early Boost, Freebie, or pending steal that resolves on that solve). The standings shift in real-time throughout the day.
 
 Players get unlimited wrong guesses, but only the first few correct-try milestones earn bonus points. Getting it right on a later attempt still earns base points — just no try bonus.
 
@@ -78,17 +99,17 @@ The hint is revealed in a reminder message. This is also a **deadline**: the bef
 
 ### Evening / Answer Reveal
 
-The answer is revealed. Scores are finalized. The evening leaderboard posts with **badges** showing each player's notable achievements for the day. Streaks reset for players who didn't answer. The day ends.
+The answer is revealed. Unattacked Shield payouts, deferred Freebies, and Crowd Wisdom settle, and the evening leaderboard posts with **badges** showing each player's notable achievements for the day. Then end-of-day settlement runs: broken streaks (💔) reset and those players' item banks are emptied, and every participant silently receives a new Mystery Box. The day ends.
 
 ### Overnight
 
-Players can use power-ups overnight to preload them for the next day's question. The target and power-up type are locked in, but effects don't apply until morning — at which point the preloaded power-up behaves identically to one placed first thing in the morning.
+No question is live, so items can't be used. Players can open `/power items` to see their bank, including tonight's new drop, and plan for tomorrow.
 
 ---
 
 ## Scoring
 
-Scores are built from a base question value plus bonuses. Harder questions are worth more base points. Bonuses stack and reward different kinds of skill and consistency: answering on fewer tries, answering before the hint is revealed, being among the first players to answer correctly that day, and maintaining an answer streak. A skilled, consistent player can earn all of them on a good day.
+Scores are built from a base question value plus bonuses. Harder questions are worth more base points. Bonuses stack and reward different kinds of skill and consistency: answering on fewer tries, answering before the hint is revealed, being among the first players to answer correctly that day, and maintaining an answer streak. A skilled, consistent player can earn all of them on a good day. Together these make up a player's **daily points**, the base for every percentage modifier.
 
 The streak bonus is the dominant long-term scoring driver. It scales with diminishing returns (exponentially approaching `JBOT_STREAK_MAX_BONUS`, default `+50/day`) with the player's consecutive-day streak and is earned on every correct answer once a streak is established. A streak of 0 or 1 earns no streak bonus; the bonus kicks in at 2+ consecutive days.
 
@@ -100,10 +121,10 @@ A streak counts consecutive days with at least one correct answer. Missing a day
 
 Streaks play multiple roles simultaneously:
 
-- **Scoring multiplier**: The soft-capped streak bonus adds points every day while naturally rubber-banding runaway leaders.
-- **Power-up currency**: Jinx (2 days) and Insure (1 day) spend streak days directly.
-- **Attack surface**: High-scoring and long-streak players earn larger daily totals, making them lucrative jinx targets (25% siphon of non-rest earned score).
-- **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, jinx-immune multiplier on their next solve.
+- **Scoring engine**: The soft-capped streak bonus adds points every day while naturally rubber-banding runaway leaders.
+- **Item bank lifeline**: Breaking a streak (💔) empties the player's item bank, so dormant accounts can't sit on a Heist.
+- **Attack surface**: Long-streak players earn larger daily point totals, making them lucrative steal targets.
+- **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, steal-immune multiplier on their next solve.
 
 This multi-role tension is intentional: growing a streak is good, but large streaks also invite attacks and create pressure around days a player isn't confident about.
 
@@ -111,32 +132,31 @@ This multi-role tension is intentional: growing a streak is good, but large stre
 
 ## Power-Ups
 
-Each player has **one combat power-up per day** (jinx or insure). **Rest is independent** and does not count toward this limit — a player can rest and use a combat power-up on the same day. Combat power-ups are not rechargeable mid-day; using one locks the player out of the others for the rest of that day.
+Power-ups come from **❓ Mystery Boxes** earned by playing. Rest is separate: an always-available pit stop outside the item bank.
 
-See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specification.
+See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specification and [player_guide.md](player_guide.md) for the player-facing rules.
+
+### ❓ Mystery Boxes
+
+Every player who participated today (solved, guessed, or rested) rolls one Mystery Box at end-of-day settlement. Drop odds are weighted by standings rank (`JBOT_ITEM_WEIGHTS_FRONT_CSV`, `_MID_CSV`, `_BACK_CSV`), and at most one 👑 Heist may exist across all banks. Drops are private; players discover them in the ❓ Power-ups menu.
+
+### The 7 items
+
+The items fall into three families:
+
+- **Utility / Defense**: 🪙 Freebie (`+10`) · 🛡️ Shield (blocks Pickpocket/Steal, or `+10` if unattacked)
+- **Boost evolution**: 🚀 Boost (`+25%`) → 🌟 Superboost (`+35%` and blocks every attack)
+- **Steal evolution**: 🎲 Pickpocket (`20%`, random) → 🥷 Steal (`25%`, chosen) → 👑 Heist (`30%`, auto-targets the leader, pierces Shield)
+
+Defense ordering: `Pickpocket / Steal < Shield < Heist < Superboost`. Because the front of the pack never rolls Superboost, a leader can only block a Heist by "smuggling" a Superboost earned while trailing.
 
 ### 😴 Rest
 
-Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your next correct answer, then reset. Today's answer is privately revealed to you.
+Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your daily points on your next correct answer, then reset. Today's answer is privately revealed to you.
 
-Rest also acts as a **shield**: any pending incoming jinx against you is cancelled when you rest, and the attacker receives `JBOT_JINX_WHIFF_REFUND` (default 1) streak day at end of day unless the attacker's own streak resets.
+Rest also makes you untargetable: any pending attack against you whiffs (publicly), and new attacks can't target you. Resting still counts as participation, so resters earn a Mystery Box.
 
-Design intent: Rest gives players control over their streak and provides a strategic option to bank jinx-immune multipliers for high-value questions.
-
-### 🥶 Jinx
-
-Pay streak days to siphon a fraction of the target's earned points when they answer correctly.
-
-The attacker pays `JBOT_JINX_STREAK_COST` (default 2) streak days up front and is not silenced or otherwise restricted. They siphon `JBOT_JINX_SHARE_RATIO` (default 25%) of the target's earned points (excluding the rest-multiplier bonus) — regardless of whether the attacker has answered yet (if the attacker already answered, their earned streak bonus for today is recalculated downward). If the target does not solve the question (miss or rest), `JBOT_JINX_WHIFF_REFUND` (default 1) streak day is refunded at end of day.
-
-### 🛡️ Insure
-
-Pay `JBOT_INSURE_STREAK_COST` (default 1) streak day for protection that settles on the day's outcome:
-
-- **If jinxed** (insure must come first), the jinx share is reduced by `JBOT_INSURE_JINX_MITIGATION` (default 50%, i.e. 25% → 12.5%).
-- **If never jinxed** and the player solves the question, they receive a flat `JBOT_INSURE_UNATTACKED_BONUS` (default 15) points at end of day before Crowd Wisdom runs (so Crowd Wisdom multiplies it). No bonus on a miss or rest.
-
-Buying insurance after being jinxed is rejected ("insurance fraud"), and resting players cannot buy insurance (`rest -> insure` is blocked). Insure replies are private, so attackers can't see who is covered. It can also be preloaded overnight.
+Design intent: Rest gives players control over their streak and a catch-up multiplier, without costing them their place in the action economy.
 
 ---
 
@@ -148,7 +168,7 @@ When seasons are enabled, the leaderboard defaults to **season score** — point
 
 1. A season runs for a defined period (calendar month by default).
 2. At the end of a season, final standings are announced and trophies are awarded to the top finishers.
-3. A new season begins. Season scores and streaks reset to 0, but lifetime stats are preserved.
+3. A new season begins. Season scores, streaks, and item banks reset, but lifetime stats are preserved. Day 1 is a pure trivia qualifying round; the first Mystery Boxes drop at the end of Day 1.
 4. A reminder is posted a few days before season end showing current standings.
 
 ### Trophies
@@ -161,7 +181,7 @@ Top finishers earn a permanent trophy (🥇🥈🥉) recorded on their lifetime 
 |---|---|
 | Season score | Lifetime score |
 | Current streak | Best-ever streak |
-| — | Lifetime correct answers |
+| Item bank | Lifetime correct answers |
 | — | Trophies |
 
 ---
@@ -170,7 +190,7 @@ Top finishers earn a permanent trophy (🥇🥈🥉) recorded on their lifetime 
 
 The leaderboard is posted automatically each morning (alongside the question) and each evening (alongside the answer reveal). Players can also request it at any time via command.
 
-The morning leaderboard shows current standings and each player's active streak. The evening leaderboard adds **badges** — per-player indicators showing what each player did that day (fastest, before-hint, streak bonus, power-ups used). Badges give the leaderboard a narrative quality and let players scan at a glance whose day was notable.
+The morning leaderboard shows current standings and each player's active streak. The evening leaderboard adds **badges** — per-player indicators showing what each player did that day (fastest, before-hint, streak bonus, power-ups used, steals landed or whiffed). Badges give the leaderboard a narrative quality and let players scan at a glance whose day was notable.
 
 Players whose streak will reset tonight (they didn't answer today) are marked on the evening leaderboard so everyone can see who's at risk.
 
@@ -196,4 +216,6 @@ New players must accept the server rules before gaining access to game channels.
 
 These are areas where the current design has known gaps, ambiguities, or potential future decisions. They are documented here to inform future design work — not necessarily to be resolved immediately.
 
-- **Overnight preload cost**: Preloading a power-up overnight carries the most risk of any timing — the question isn't known, the target might not answer, and the attacker is committed. The current cost structure doesn't reflect this. The intended risk ordering from highest to lowest is: preload → forward → retroactive. A lower overnight cost (relative to forward) would make preloading feel appropriately risky-but-rewarded rather than just strictly worse than waiting.
+- **Drop-weight tuning**: The rank-weighted odds were validated in `scripts/simulate_powerups.py`, but real player behavior (how often items are used vs. aged out, how often Heist is held to expiry) should be checked against production data after the first full season.
+- **Answer corrections after settlement**: An admin correction made after the answer reveal recalculates scores, but does not re-roll or grant Mystery Boxes for that day.
+- **More items**: Candidate Mario Kart-inspired items (multi-target or item-stealing effects) are listed in [mario_kart_powerups_plan.md](mario_kart_powerups_plan.md#future-work-items).

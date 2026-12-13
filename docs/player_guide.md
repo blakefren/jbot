@@ -50,25 +50,92 @@ A perfect round — first try, before the hint, first correct, with a 5-day stre
 
 - Crowd Wisdom only applies when not everyone solves (at least one wrong/rest), starts at +100% for a sole solver, and decays as more players solve.
 
+### What are "daily points"?
+
+Your **daily points** are the base value plus your try, before-hint, first-correct, and streak bonuses for today's question (0 if you don't solve). Crowd Wisdom, the rest bonus, and every power-up percentage are calculated from your daily points — they never multiply each other, and bonus points from power-ups or rest can never be stolen.
+
 ---
 
 ## 🔥 Streaks
 
 Answering correctly every day builds a streak. **Miss a day and your streak resets to 0.** Your streak bonus grows each day with diminishing returns (approaching +50 pts/day), so a long streak is one of your biggest daily bonuses without letting early leaders run away out of reach.
 
-> Streaks are tracked separately from score — even a late, no-bonus correct answer keeps your streak alive. If you don't know the answer, `/power rest` freezes your streak instead of losing it.
+> Streaks are tracked separately from score — even a late, no-bonus correct answer keeps your streak alive. If you don't know the answer, `/power rest` freezes your streak instead of losing it. Streaks are never spent on power-ups.
 
 ---
 
-## ⚡ Power-ups
+## ❓ Power-ups (Mystery Boxes)
 
-You get **one combat power-up per day** — **jinx** (offense) or **insure** (defense). **Rest is independent** and can be used alongside a combat power-up. Power-ups can be used at any time **until the answer is revealed at 8 PM PT** — or overnight to preload for the next question using the buttons on the evening message or `/power` commands.
+Play today's question — answer it, guess wrong, or rest — and you earn **one ❓ Mystery Box** at the 8 PM PT answer reveal. It's free and private: nobody else sees what you got.
+
+What's inside depends on where you are in the standings. Leaders mostly get small perks and defense; players further back get the big comeback items.
+
+```text
+Item             Front of pack   Middle   Back of pack
+──────────────────────────────────────────────────────
+🪙 Freebie            45%           10%        0%
+🛡️ Shield             40%           20%        5%
+🎲 Pickpocket         15%           25%       10%
+🥷 Steal               0%           25%       25%
+🚀 Boost               0%           15%       25%
+👑 Heist               0%            0%       20%*
+🌟 Superboost          0%            5%       15%
+```
+
+*Only one 👑 Heist can exist on the server at a time. While someone holds it, nobody else can roll it.
+
+"Front of pack" is roughly the top quarter of the standings and "back of pack" roughly the bottom 30% (season standings during a season).
+
+### 🎒 Your item bank
+
+Open it with the **❓ Power-ups** button on the question post, or `/power items`.
+
+- You hold up to **2 items** in order: **▶ Active** (Slot 1) and **⏳ On Deck** (Slot 2).
+- Only the **Active** item can be used. Once it's used, the On Deck item moves up — and you can use it right away, the same day.
+- **Bank full?** If you play today while holding 2 items, an unused Active item drops off at 8 PM to make room for the new box. Every item gets at least two days, so use them!
+- **🗑️ Discard** throws away your Active item (no points, no replacement) so you can reach the On Deck item — handy when the Active item is blocked.
+- **Break your streak (💔), lose your items.** When a missed day resets your streak at 8 PM, your item bank is emptied too.
+- Every season starts with an empty bank. Day 1 is pure trivia; the first boxes drop at the end of Day 1.
+- Items can be used any time while a question is live (8 AM – 8 PM PT). Overnight you can look at your bank, but not use it.
+
+### The items
+
+```text
+Item            Effect
+──────────────────────────────────────────────────────────────────────
+🪙 Freebie      +10 pts. Usable any time, even while resting.
+🛡️ Shield       Blocks a Pickpocket or Steal on you today (Heist breaks
+                through). Never attacked + you solve = +10 pts at 8 PM.
+🎲 Pickpocket   Steal 20% of a random active player's daily points.
+🥷 Steal        Steal 25% of the daily points of a player you choose.
+👑 Heist        Auto-targets the highest-ranked available player and
+                steals 30%. Breaks through Shield.
+🚀 Boost        +25% of your daily points.
+🌟 Superboost   +35% of your daily points, and blocks every attack today
+                (even Heist).
+```
+
+### Attacks (🎲 🥷 👑)
+
+- Each player can be attacked **only once per day**, and resting players can't be attacked. If the top player is taken, 👑 Heist moves on to the next-highest available player (the confirmation tells you who before you fire).
+- **Target hasn't solved yet** — only you are told. The points move (publicly) when they solve. If they rest instead, your attack whiffs 💨; if they never solve, nothing is stolen. Either way, the item is used up.
+- **Target already solved** — the points move right away, announced publicly.
+- Revenge is allowed: you can attack someone who attacked you.
+- You can fire two attacks in one day (Active, then On Deck), as long as they hit different players.
+
+### Boosts, Shields & Freebies
+
+- **Before or after you solve — same result.** Use a Boost early and it's added when you solve; use it after solving and the points are added immediately with a public score update. There's no reason to wait.
+- Bonuses add up separately on your daily points: two Boosts = +50%; Boost + rest bonus + Crowd Wisdom each count on their own.
+- 🛡️ Shield and 🌟 Superboost only block attacks that haven't landed yet. Once an attack has landed on you, Shield is blocked — but Superboost still works for its +35%.
+- Shield, Boost, and Superboost can't be used while resting. A second Shield on a day you're already protected is blocked — save it or discard it. Shield → Superboost is allowed (it upgrades your protection, but there's no +10 Shield payout).
+- 🪙 Freebie points show up in your solve announcement, your rest announcement, or quietly at 8 PM.
 
 ---
 
 ### 😴 `/power rest`
 
-**Skip today without losing your streak.** Your streak is frozen — it won't reset, but it won't grow either.
+**Skip today without losing your streak.** Your streak is frozen — it won't reset, but it won't grow either. Rest is separate from your item bank and always available.
 
 **Bonus:** Earn stacking multipliers on your next correct answer. Each rest day adds **10%** if you're in first place, scaling up to **50%** if you're in last place (based on the standings when you rest — season standings during a season):
 
@@ -76,40 +143,11 @@ You get **one combat power-up per day** — **jinx** (offense) or **insure** (de
 - Resting twice in a row adds both bonuses together (e.g. 2 rests from last place = ×2.0)
 - The lower your rank, the bigger the boost, so resting is a way to climb back up.
 
-The bonus applies to your **entire score** (base + all bonuses) on the next day you answer correctly, then resets. The extra points from the rest bonus are **immune to jinx** — a jinx never takes a share of them.
+The bonus is calculated on your **daily points** the next day you answer correctly, then resets. Rest bonus points can never be stolen.
 
-**Rest is independent:** You can rest AND use a combat power-up on the same day.
+**Resting still counts as playing:** you'll get a Mystery Box at 8 PM, and you can still use a Freebie or fire an attack while resting.
 
-> Resting makes you untargetable — any jinx queued for you will whiff.
-
----
-
-### 🥶 `/power jinx @player`
-
-**Cost:** **2 streak days**, paid immediately. You need a streak of at least 2. If you've already answered today, your streak bonus is recalculated for the shorter streak. You are **not** silenced — you can answer as normal.
-**Effect:** Parasitically link yourself to your target. When your **target answers correctly**, you siphon **25%** of their total score earned for the day.
-
-**Refund:** If your target doesn't solve the question today (they miss it or rest), you get **1 streak day back** at the end of the day.
-
-**Timing matters:**
-
-- **Target hasn't answered yet** — the transfer fires when *they* answer.
-- **Target already answered** — you immediately receive **25%** of their score earned.
-- **Overnight** — a queued jinx pays its streak cost when the next question starts.
-
-> Streak bonuses are shared by jinx like the rest of the target's earned score, but the **rest bonus is not** — it stays with the target.
-
----
-
-### 🛡️ `/power insure`
-
-**Cost:** **1 streak day**, paid immediately. You need a streak of at least 1. Replies are private, so attackers can't tell who is insured.
-
-**If you get jinxed:** the jinx only takes **12.5%** of your points instead of 25%.
-
-**If nobody jinxes you:** answer today's question correctly and you get a flat **+15 pts** at the end of the day (included in Crowd Wisdom!). No bonus if you miss or rest.
-
-**No insurance fraud:** you can't buy insurance *after* a jinx has already landed on you publicly (once you've been jinxed and answered correctly) — insure before the jinx lands or not at all. You also can't buy insurance after resting for the day. Insurance can be queued overnight; it pays its streak cost when the next question starts.
+> Resting makes you untargetable — any attack waiting for you will whiff.
 
 ---
 
@@ -119,9 +157,10 @@ The bonus applies to your **entire score** (base + all bonuses) on the next day 
 /answer <guess>        Submit a guess (private)
 /game status           Time until next event; your score & streak
 /game profile          Your personal stats and accuracy
+/power items           Open your item bank (Use / Discard buttons)
+/power use [@player]   Use your Active item (@player is only for Steal)
+/power discard         Throw away your Active item to reach the next one
 /power rest            Skip today, freeze streak, earn a rank-scaled multiplier tomorrow
-/power jinx @...       Pay 2 streak days; siphon 25% of their score
-/power insure          Pay 1 streak day; halve a jinx on you, or +15 pts if untouched
 ```
 
 ---
@@ -134,6 +173,7 @@ The game runs on **monthly seasons**. Points reset at the start of each calendar
 
 - **Season score** — back to 0, race begins again
 - **Streak** — resets on the first question of the new season
+- **Item bank** — emptied; new boxes drop after Day 1
 
 ### What Carries Over
 

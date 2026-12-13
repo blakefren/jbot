@@ -114,24 +114,23 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
 
         self.assertNotIn("thief", powerup.daily_state)
 
-    def test_reset_hydrates_powerups_with_new_question_id(self):
-        """After a skip, overnight pre-loads are hydrated for the new question ID."""
-        self.data_manager.log_powerup_usage("thief", "jinx_preload", "target", None)
+    def test_reset_rolls_back_consumed_item_bank(self):
+        """After a skip, Mystery Box items consumed during the skipped question are restored."""
+        self.player_manager.set_item_bank("thief", ["steal", "boost"])
+        # Re-snapshot with item_bank populated before skipping.
+        self.initial_id = self.data_manager.log_daily_question(
+            self.initial_question, force_new=True
+        )
+        self.game_runner.daily_question_id = self.initial_id
+
         powerup = self.game_runner.managers["powerup"]
-        powerup.hydrate_pending_powerups(self.initial_id)
+        powerup.use_active_item("thief", self.initial_id, target_id="target")
+        self.assertEqual(self.player_manager.get_item_bank("thief"), ["boost"])
 
         self.game_runner.reset_daily_question()
 
-        new_id = self.game_runner.daily_question_id
-        rows = self.data_manager.get_powerup_usages_for_question(new_id)
-        self.assertEqual(
-            [(r["user_id"], r["powerup_type"], r["target_user_id"]) for r in rows],
-            [("thief", "jinx_preload", "target")],
-        )
-        self.assertEqual(
-            self.data_manager.get_powerup_usages_for_question(self.initial_id), []
-        )
-        self.assertEqual(powerup.daily_state["thief"].jinx_target, "target")
+        self.assertEqual(self.player_manager.get_item_bank("thief"), ["steal", "boost"])
+        self.assertEqual(powerup.daily_state, {})
 
     def test_reset_does_not_restore_game_state(self):
         """After a skip, restore_game_state is NOT called — prior answers stay out."""

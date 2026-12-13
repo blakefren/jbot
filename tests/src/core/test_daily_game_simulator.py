@@ -146,14 +146,14 @@ class TestDailyGameSimulator(unittest.TestCase):
         self.assertFalse(simulator.daily_state["p1"].is_resting)
         self.assertTrue(simulator.daily_state["p1"].is_correct)
 
-    def test_jinx_after_answer_correction_transfers_share_of_post_correction_score(
+    def test_steal_after_answer_correction_transfers_share_of_post_correction_score(
         self,
     ):
         events = [
             GuessEvent("2023-01-01 09:00:00", "p2", "wrong"),
             GuessEvent("2023-01-01 10:00:00", "p2", "new answer"),
             GuessEvent("2023-01-01 11:00:00", "p2", "old answer"),
-            PowerUpEvent("2023-01-01 12:00:00", "p1", "jinx", "p2"),
+            PowerUpEvent("2023-01-01 12:00:00", "p1", "steal", "p2"),
         ]
 
         simulator = DailyGameSimulator(
@@ -167,7 +167,8 @@ class TestDailyGameSimulator(unittest.TestCase):
         simulator.run(apply_end_of_day=False)
 
         self.assertEqual(simulator.daily_state["p2"].guesses_count, 2)
-        # No wrong-guess penalty: p1 only receives the 25% share
+        # p2: 100 base + 10 try_2 + 10 before_hint + 10 fastest_1 = 130 ordinary_points
+        # 25% of 130 = 32
         self.assertEqual(simulator.daily_state["p1"].score_earned, 32)
 
     def test_correct_answer_reports_pending_rest_multiplier_consumption(self):
@@ -192,15 +193,13 @@ class TestDailyGameSimulator(unittest.TestCase):
 
         self.assertTrue(results["p1"]["consume_pending_rest_multiplier"])
 
-    def test_jinx_success(self):
-        """Forward jinx: attacker siphons 25% of target's score when target answers.
-        Transfer fires immediately on target answer (no dependency on attacker answering).
-        """
+    def test_steal_success(self):
+        """Forward steal: attacker steals 25% of target's ordinary points on solve."""
         events = [
             PowerUpEvent(
                 timestamp="2023-01-01 09:00:00",
                 user_id="p1",
-                powerup_type="jinx",
+                powerup_type="steal",
                 target_user_id="p3",
             ),
             # p3 answers first (before hint)
@@ -209,7 +208,7 @@ class TestDailyGameSimulator(unittest.TestCase):
                 user_id="p3",
                 guess_text="4",
             ),
-            # p1 answers after hint (hint at 12:00); not muted by the jinx
+            # p1 answers after hint (hint at 12:00); no streak cost for Mystery Box items
             GuessEvent(
                 timestamp="2023-01-01 13:00:00",
                 user_id="p1",
@@ -226,21 +225,44 @@ class TestDailyGameSimulator(unittest.TestCase):
         )
         results = simulator.run()
 
-        # P3: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=23 → 163
-        # Jinx transfer = 25% of 163 = 40 → p3 loses 40 → 123
-        # Streak bonus is NOT stripped by new jinx
+        # P3: base=100, try_1=20, before_hint=10, fastest_1=10, streak(6)=23 -> 163
+        # Steal transfer = 25% of 163 = 40 -> p3 loses 40 -> 123
         self.assertIn("streak", results["p3"]["bonuses"])
         self.assertEqual(results["p3"]["score_earned"], 123)
 
-        # P1: base=100, try_1=20, fastest_2=5, no before_hint (after hint) → 125
-        # The jinx cost 2 streak days (2 -> 0), so there is no streak bonus
-        # Plus jinx transfer: +40 → 165
-        self.assertNotIn("streak", results["p1"]["bonuses"])
-        self.assertEqual(results["p1"]["score_earned"], 165)
+        # P1: base=100, try_1=20, fastest_2=5, streak(3)=11 -> 136 + 40 stolen = 176
+        self.assertIn("streak", results["p1"]["bonuses"])
+        self.assertEqual(results["p1"]["score_earned"], 176)
+        self.assertEqual(results["p1"]["final_streak"], 3)
 
-    def test_jinx_whiff_refunds_one_streak_day_at_end_of_day(self):
+    def test_shield_deflects_steal_and_unattacked_shield_pays_eod_bonus(self):
         events = [
-            PowerUpEvent("2023-01-01 09:00:00", "p1", "jinx", "p2"),
+            PowerUpEvent("2023-01-01 09:00:00", "p1", "shield", None),
+            PowerUpEvent("2023-01-01 09:05:00", "p3", "shield", None),
+            PowerUpEvent("2023-01-01 09:10:00", "p2", "steal", "p3"),
+            GuessEvent("2023-01-01 10:00:00", "p1", "4"),
+            GuessEvent("2023-01-01 10:05:00", "p3", "4"),
+        ]
+        simulator = DailyGameSimulator(
+            self.question,
+            self.answers,
+            self.hint_timestamp,
+            events,
+            self.initial_states,
+            self.config,
+        )
+        results = simulator.run()
+
+        # p1 was unattacked and solved -> gets +10 Shield EoD bonus
+        self.assertEqual(results["p1"]["bonuses"].get("shield"), 10)
+        # p3 was attacked by p2's steal -> deflected (0 stolen), no unattacked bonus
+        self.assertNotIn("shield", results["p3"]["bonuses"])
+        self.assertEqual(results["p2"]["score_earned"], 0)
+
+    def test_freebie_bundled_on_solve_and_silent_at_eod(self):
+        events = [
+            PowerUpEvent("2023-01-01 09:00:00", "p1", "freebie", None),
+            PowerUpEvent("2023-01-01 09:05:00", "p2", "freebie", None),
             GuessEvent("2023-01-01 10:00:00", "p1", "4"),
         ]
         simulator = DailyGameSimulator(
@@ -253,26 +275,10 @@ class TestDailyGameSimulator(unittest.TestCase):
         )
         results = simulator.run()
 
-        # 2 - 2 (cost) + 1 (answer) + 1 (refund; p2 never answered)
-        self.assertEqual(results["p1"]["final_streak"], 2)
-
-    def test_jinx_on_solver_gets_no_refund(self):
-        events = [
-            PowerUpEvent("2023-01-01 09:00:00", "p1", "jinx", "p3"),
-            GuessEvent("2023-01-01 10:00:00", "p3", "4"),
-            GuessEvent("2023-01-01 10:05:00", "p1", "4"),
-        ]
-        simulator = DailyGameSimulator(
-            self.question,
-            self.answers,
-            self.hint_timestamp,
-            events,
-            self.initial_states,
-            self.config,
-        )
-        results = simulator.run()
-
-        self.assertEqual(results["p1"]["final_streak"], 1)
+        self.assertEqual(results["p1"]["bonuses"].get("freebie"), 10)
+        # p2 never solved or rested -> silent +10 at EoD
+        self.assertEqual(results["p2"]["bonuses"].get("freebie"), 10)
+        self.assertEqual(results["p2"]["score_earned"], 10)
 
     def test_wrong_guess_resets_streak(self):
         """A player who submits guesses but never gets the correct answer should

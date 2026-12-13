@@ -136,12 +136,11 @@ Field: How to Play
   • Track your score and streak with /game profile.
 
 Field: Power-Ups
+  • ❓ Mystery Boxes — play each day to earn a free random item at the
+                    answer reveal. Open them with /power items.
+  • /power use    — fire your Active item (Steal, Boost, Shield, ...).
   • /power rest   — skip today; your streak is frozen and your next
                     correct answer earns a rank-scaled multiplier.
-  • /power jinx   — spend 2 streak days to siphon 25% of a rival's score
-                    (get 1 day back if they don't solve).
-  • /power insure — spend 1 streak day to halve an incoming jinx, or
-                    earn +15 pts at end of day if unattacked and correct.
 
 Field: 🔒 Data & Privacy
   By clicking accept, you acknowledge that your guesses and game

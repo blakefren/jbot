@@ -21,7 +21,7 @@ class PowerUpEvent(GameEvent):
 
 
 class PowerUpOutcome(str):
-    """String-compatible jinx result with presentation metadata."""
+    """String-compatible power-up result with presentation metadata."""
 
     def __new__(cls, message: str, public: bool = False):
         outcome = super().__new__(cls, message)

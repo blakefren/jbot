@@ -1314,16 +1314,12 @@ class TestPendingPowerupDataManager(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def _insert_preload(self, user_id, powerup_type, target_user_id, question_id=None):
-        self.data_manager.log_powerup_usage(
-            user_id, powerup_type, target_user_id, question_id
-        )
-
-    def test_game_events_share_sequence_with_hydrated_preloads(self):
+    def test_game_events_share_sequence_between_guesses_and_powerups(self):
         question = Question("Q?", "A", "Cat", 100, "test", "Hint")
         daily_question_id = self.data_manager.log_daily_question(question)
-        self._insert_preload("attacker", "jinx_preload", "target")
-        self.data_manager.apply_pending_powerups(daily_question_id)
+        self.data_manager.log_powerup_usage(
+            "attacker", "steal", "target", daily_question_id
+        )
         self.data_manager.log_player_guess(
             "target", "Target", daily_question_id, "wrong", False
         )
@@ -1349,146 +1345,70 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         guesses = self.data_manager.get_guesses_for_daily_question(daily_question_id)
         self.assertEqual([row["event_sequence"] for row in guesses], [None, 1])
 
-    def test_get_pending_powerup_returns_row(self):
-        """get_pending_powerup returns a row when a NULL-qid preload exists."""
-        self._insert_preload("attacker", "jinx_preload", "target")
-        result = self.data_manager.get_pending_powerup("attacker")
-        self.assertIsNotNone(result)
-        self.assertEqual(result["user_id"], "attacker")
-        self.assertEqual(result["powerup_type"], "jinx_preload")
+    def test_item_bank_get_set_and_get_all(self):
+        self.assertEqual(self.data_manager.get_item_bank("attacker"), [])
+        self.assertEqual(self.data_manager.get_item_bank("missing"), [])
 
-    def test_get_pending_powerup_returns_none_when_empty(self):
-        """get_pending_powerup returns None when no pending preloads exist."""
-        result = self.data_manager.get_pending_powerup("attacker")
-        self.assertIsNone(result)
-
-    def test_get_pending_powerup_ignores_applied_rows(self):
-        """get_pending_powerup ignores rows that already have a question_id assigned."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx_preload", "target", dq_id)
-        result = self.data_manager.get_pending_powerup("attacker")
-        self.assertIsNone(result)
-
-    def test_get_pending_powerup_for_target_returns_row(self):
-        """get_pending_powerup_for_target finds a matching pending row."""
-        self._insert_preload("attacker", "jinx_preload", "target")
-        result = self.data_manager.get_pending_powerup_for_target(
-            "target", "jinx_preload"
-        )
-        self.assertIsNotNone(result)
-        self.assertEqual(result["target_user_id"], "target")
-        self.assertEqual(result["user_id"], "attacker")
-
-    def test_get_pending_powerup_for_target_returns_none_when_empty(self):
-        result = self.data_manager.get_pending_powerup_for_target(
-            "target", "jinx_preload"
-        )
-        self.assertIsNone(result)
-
-    def test_get_pending_powerup_for_target_filters_by_type(self):
-        """get_pending_powerup_for_target does not match a different powerup type."""
-        self._insert_preload("attacker", "insure_preload", "target")
-        result = self.data_manager.get_pending_powerup_for_target(
-            "target", "jinx_preload"
-        )
-        self.assertIsNone(result)
-
-    def test_apply_pending_powerups_updates_row(self):
-        """apply_pending_powerups sets question_id and returns the updated row."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx_preload", "target")
-
-        rows = self.data_manager.apply_pending_powerups(dq_id)
-
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["powerup_type"], "jinx_preload")
-        updated = self.db.execute_query(
-            "SELECT question_id FROM powerup_usage WHERE user_id = ?", ("attacker",)
-        )
-        self.assertEqual(updated[0]["question_id"], dq_id)
-
-    def test_apply_pending_powerups_multiple_rows(self):
-        """apply_pending_powerups processes all pending rows in one call."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx_preload", "target")
-        self._insert_preload("target", "insure_preload", None)
-
-        rows = self.data_manager.apply_pending_powerups(dq_id)
-
-        self.assertEqual(len(rows), 2)
-        remaining = self.db.execute_query(
-            "SELECT * FROM powerup_usage WHERE question_id IS NULL"
-        )
-        self.assertEqual(len(remaining), 0)
-
-    def test_apply_pending_powerups_empty_returns_empty(self):
-        """apply_pending_powerups returns [] when no pending rows exist."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        rows = self.data_manager.apply_pending_powerups(dq_id)
-        self.assertEqual(rows, [])
-
-    def test_apply_pending_powerups_skips_non_preload_types(self):
-        """apply_pending_powerups only touches jinx_preload/insure_preload rows."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx", "target")  # live type, no qid
-        self._insert_preload("target", "jinx_preload", "attacker")  # preload type
-
-        rows = self.data_manager.apply_pending_powerups(dq_id)
-
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["powerup_type"], "jinx_preload")
-        # The bare 'jinx' row should still have NULL question_id
-        untouched = self.db.execute_query(
-            "SELECT question_id FROM powerup_usage WHERE user_id = ? AND powerup_type = 'jinx'",
-            ("attacker",),
-        )
-        self.assertIsNone(untouched[0]["question_id"])
-
-    def test_get_powerup_usages_for_question_after_apply(self):
-        """After apply_pending_powerups, get_powerup_usages_for_question returns the rows."""
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx_preload", "target")
-        self.data_manager.apply_pending_powerups(dq_id)
-
-        usages = self.data_manager.get_powerup_usages_for_question(dq_id)
-        self.assertEqual(len(usages), 1)
-        self.assertEqual(usages[0]["powerup_type"], "jinx_preload")
-        self.assertEqual(usages[0]["user_id"], "attacker")
-        self.assertEqual(usages[0]["target_user_id"], "target")
-
-    def test_promote_and_delete_pending_powerup(self):
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self._insert_preload("attacker", "jinx_preload", "target")
-        self._insert_preload("target", "insure_preload", None)
-
-        pending = self.data_manager.get_pending_powerups()
-        self.assertEqual(len(pending), 2)
-        self.data_manager.delete_pending_powerup(pending[0]["id"])
-        self.data_manager.promote_pending_powerup(pending[1]["id"], dq_id)
-
-        self.assertEqual(self.data_manager.get_pending_powerups(), [])
-        usages = self.data_manager.get_powerup_usages_for_question(dq_id)
-        self.assertEqual(
-            [(u["user_id"], u["powerup_type"], u["event_sequence"]) for u in usages],
-            [("target", "insure_preload", 1)],
-        )
-
-    def test_get_insure_bonus_awarded_user_ids(self):
-        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
-        dq_id = self.data_manager.log_daily_question(q)
-        self.data_manager.log_powerup_usage("attacker", "insure", None, dq_id)
-        self.data_manager.log_powerup_usage("attacker", "insure_bonus", None, dq_id)
+        self.data_manager.set_item_bank("attacker", ["steal", "boost"])
+        self.data_manager.set_item_bank("target", ["shield"])
 
         self.assertEqual(
-            self.data_manager.get_insure_bonus_awarded_user_ids(dq_id), {"attacker"}
+            self.data_manager.get_item_bank("attacker"), ["steal", "boost"]
         )
+        self.assertEqual(
+            self.data_manager.get_all_item_banks(),
+            {"attacker": ["steal", "boost"], "target": ["shield"]},
+        )
+        player = self.data_manager.get_player("attacker")
+        self.assertEqual(player.item_bank, ["steal", "boost"])
+        loaded = self.data_manager.load_players()
+        self.assertEqual(loaded["target"].item_bank, ["shield"])
+
+    def test_parse_item_bank_handles_malformed_and_non_list_json(self):
+        self.assertEqual(DataManager._parse_item_bank(None), [])
+        self.assertEqual(DataManager._parse_item_bank(""), [])
+        self.assertEqual(DataManager._parse_item_bank("{not-json"), [])
+        self.assertEqual(DataManager._parse_item_bank('{"a": 1}'), [])
+        self.assertEqual(
+            DataManager._parse_item_bank('["freebie", "shield"]'), ["freebie", "shield"]
+        )
+
+    def test_get_shield_freebie_and_item_grant_user_ids(self):
+        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
+        dq_id = self.data_manager.log_daily_question(q)
+        self.data_manager.log_powerup_usage("attacker", "shield_bonus", None, dq_id)
+        self.data_manager.log_powerup_usage("target", "freebie_bonus", None, dq_id)
+        self.data_manager.log_powerup_usage("attacker", "item_grant:boost", None, dq_id)
+        self.data_manager.log_powerup_usage("target", "steal", "attacker", dq_id)
+
+        self.assertEqual(
+            self.data_manager.get_shield_bonus_awarded_user_ids(dq_id), {"attacker"}
+        )
+        self.assertEqual(
+            self.data_manager.get_freebie_bonus_awarded_user_ids(dq_id), {"target"}
+        )
+        self.assertEqual(self.data_manager.get_item_grant_user_ids(dq_id), {"attacker"})
+
+    def test_get_recent_active_player_ids(self):
+        self.data_manager.create_player("dormant", "Dormant")
+        self.data_manager.create_player("season_only", "SeasonOnly")
+        self.data_manager.create_player("grant_only", "GrantOnly")
+        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
+        dq_id = self.data_manager.log_daily_question(q)
+
+        season_id = self.data_manager.create_season(
+            "Test Season", "2026-01-01", "2026-01-31"
+        )
+        self.data_manager.initialize_player_season_score("season_only", season_id)
+        self.data_manager.log_player_guess("attacker", "Attacker", dq_id, "A", True)
+        self.data_manager.log_powerup_usage("target", "rest", None, dq_id)
+        # item_grant:* rows should not mark a dormant player as active
+        self.data_manager.log_powerup_usage(
+            "grant_only", "item_grant:freebie", None, dq_id
+        )
+
+        active = self.data_manager.get_recent_active_player_ids(days=14)
+        self.assertEqual(active, {"season_only", "attacker", "target"})
 
 
 class TestRollbackQuestionDay(unittest.TestCase):
@@ -1541,40 +1461,22 @@ class TestRollbackQuestionDay(unittest.TestCase):
         self.assertEqual(bob.score, 100)
         self.assertEqual(bob.answer_streak, 3)
 
-    def test_rollback_re_nulls_hydrated_preloads(self):
-        # Log an overnight preload, then hydrate it (simulates morning flow).
-        self.dm.log_powerup_usage("alice", "jinx_preload", "bob", None)
-        pending = self.dm.apply_pending_powerups(self.dq_id)
-        self.assertEqual(len(pending), 1)
+    def test_rollback_restores_item_bank_from_snapshot(self):
+        self.dm.set_item_bank("alice", ["steal", "boost"])
+        q2 = Question("Q2?", "B", "Cat", 10, "test", "H2")
+        dq2_id = self.dm.log_daily_question(q2, force_new=True)
 
-        # Confirm the row now has a non-NULL question_id.
-        rows = self.db.execute_query(
-            "SELECT question_id, event_sequence FROM powerup_usage WHERE powerup_type = 'jinx_preload'"
-        )
-        self.assertEqual(rows[0]["question_id"], self.dq_id)
-        self.assertEqual(rows[0]["event_sequence"], 1)
+        # Snapshot captures alice's item_bank.
+        snap = self.dm.get_daily_snapshot(dq2_id)
+        self.assertEqual(snap["alice"].item_bank, ["steal", "boost"])
 
-        # Roll back — should re-NULL the preload so it can be re-hydrated.
-        self.dm.rollback_question_day(self.dq_id)
+        # Mid-day consumption pops Slot 1.
+        self.dm.set_item_bank("alice", ["boost"])
+        self.assertEqual(self.dm.get_item_bank("alice"), ["boost"])
 
-        rows = self.db.execute_query(
-            "SELECT question_id, event_sequence FROM powerup_usage WHERE powerup_type = 'jinx_preload'"
-        )
-        self.assertIsNone(rows[0]["question_id"])
-        self.assertIsNone(rows[0]["event_sequence"])
-
-    def test_rollback_does_not_re_null_non_preload_powerups(self):
-        # Normal daytime powerup (e.g. jinx with a real question_id) should NOT
-        # be re-nulled by rollback.
-        self.dm.log_powerup_usage("alice", "jinx", "bob", self.dq_id)
-
-        self.dm.rollback_question_day(self.dq_id)
-
-        rows = self.db.execute_query(
-            "SELECT question_id FROM powerup_usage WHERE powerup_type = 'jinx'"
-        )
-        # question_id should still point to the original question, not NULL.
-        self.assertEqual(rows[0]["question_id"], self.dq_id)
+        # Rollback restores alice's original item_bank.
+        self.dm.rollback_question_day(dq2_id)
+        self.assertEqual(self.dm.get_item_bank("alice"), ["steal", "boost"])
 
     def test_rollback_with_season_restores_season_scores(self):
         # Create a season and give players season points.

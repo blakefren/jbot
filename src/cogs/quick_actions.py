@@ -9,7 +9,11 @@ from src.core.guess_display import (
     is_answer_revealed,
     process_guess,
 )
-from src.core.powerup import PowerUpError
+from src.core.powerup import DISCARD_EMOJI, PowerUpError
+
+# Private Power-ups menus are ephemeral and short-lived (not persistent views).
+POWERUP_MENU_TIMEOUT = 600
+MAX_SELECT_OPTIONS = 25  # Discord limit for a single select menu
 
 
 class AnswerModal(discord.ui.Modal):
@@ -51,128 +55,6 @@ class AnswerModal(discord.ui.Modal):
         await interaction.followup.send(outcome.private_message, ephemeral=True)
         if outcome.public_message and interaction.channel:
             await interaction.channel.send(outcome.public_message)
-
-
-async def _send_power_result(interaction: discord.Interaction, result: str):
-    """Deliver a power-up result without replying to the (ephemeral) menu message."""
-    public = getattr(result, "public", False)
-    if public and interaction.channel:
-        await interaction.channel.send(result)
-        await interaction.edit_original_response(content="✅ Done.", view=None)
-    else:
-        await interaction.edit_original_response(content=result, view=None)
-
-
-class JinxSelectView(discord.ui.View):
-    """Sub-view with StringSelect to choose an eligible player to jinx.
-
-    Options are filtered to only show players who:
-    - Haven't been jinxed yet
-    - Are not resting
-    - The attacker hasn't been attacked by (retaliation block)
-    """
-
-    def __init__(self, bot, attacker_id: str):
-        super().__init__(timeout=None)
-        self.bot = bot
-        self.attacker_id = attacker_id
-
-        # Get valid targets and build options
-        manager = self.bot.game.managers.get("powerup")
-        valid_targets = (
-            manager.get_valid_jinx_targets(attacker_id, self.bot.game.daily_question_id)
-            if manager
-            else []
-        )
-
-        # Build select options from valid targets
-        options = [
-            discord.SelectOption(label=name, value=player_id)
-            for player_id, name in valid_targets
-        ]
-
-        # Create the select if there are valid targets
-        if options:
-            self.select.options = options
-        else:
-            # Disable the view if no valid targets
-            self.select.disabled = True
-
-    @discord.ui.select(
-        cls=discord.ui.Select,
-        placeholder="Choose a player to jinx...",
-        min_values=1,
-        max_values=1,
-        custom_id="jinx_string_select",
-    )
-    async def select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        """Handle player selection for jinx."""
-        await interaction.response.defer(ephemeral=True)
-
-        if not select.values:
-            await interaction.followup.send("No player selected.", ephemeral=True)
-            return
-
-        target_id = select.values[0]
-
-        try:
-            manager = self.bot.game.managers.get("powerup")
-            if not manager:
-                await interaction.followup.send(
-                    "Power-ups are not available.", ephemeral=True
-                )
-                return
-
-            result = manager.jinx(
-                str(interaction.user.id), target_id, self.bot.game.daily_question_id
-            )
-            await _send_power_result(interaction, result)
-        except PowerUpError as e:
-            await interaction.followup.send(str(e), ephemeral=True)
-        except Exception as e:
-            logging.error(f"Error processing jinx: {e}")
-            await interaction.followup.send(
-                "An error occurred. Please try again later.", ephemeral=True
-            )
-
-
-class InsureConfirmationView(discord.ui.View):
-    """Sub-view with confirmation button for the insure power-up."""
-
-    def __init__(self, bot):
-        super().__init__(timeout=None)
-        self.bot = bot
-
-    @discord.ui.button(
-        label="Confirm",
-        style=discord.ButtonStyle.primary,
-        custom_id="insure_confirm",
-    )
-    async def confirm_insure(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        """Confirm and execute insure."""
-        await interaction.response.defer(ephemeral=True)
-
-        try:
-            manager = self.bot.game.managers.get("powerup")
-            if not manager:
-                await interaction.followup.send(
-                    "Power-ups are not available.", ephemeral=True
-                )
-                return
-
-            result = manager.insure(
-                str(interaction.user.id), self.bot.game.daily_question_id
-            )
-            await _send_power_result(interaction, result)
-        except PowerUpError as e:
-            await interaction.followup.send(str(e), ephemeral=True)
-        except Exception as e:
-            logging.error(f"Error processing insure: {e}")
-            await interaction.followup.send(
-                "An error occurred. Please try again later.", ephemeral=True
-            )
 
 
 class RestConfirmationView(discord.ui.View):
@@ -581,74 +463,290 @@ class AdminMenuView(discord.ui.View):
 
 
 def _apply_powerup_emojis(view: discord.ui.View, bot) -> None:
-    """Update Jinx, Insure, and Rest button labels with configured emojis."""
+    """Update Rest and Power-ups button labels with configured emojis."""
     config = getattr(bot, "config", None) or ConfigReader()
-    emoji_jinx = config.get("JBOT_EMOJI_JINXED", "🧙")
-    emoji_insure = config.get("JBOT_EMOJI_INSURED", "🛡️")
-    emoji_rest = config.get("JBOT_EMOJI_REST", "😴")
+    labels = {
+        "trivia:rest": f"{config.get('JBOT_EMOJI_REST', '😴')} Rest",
+        "trivia:powerups": f"{config.get('JBOT_EMOJI_ITEM_BOX', '❓')} Power-ups",
+    }
 
     for item in view.children:
-        if isinstance(item, discord.ui.Button):
-            if item.custom_id in ("trivia:jinx", "trivia:evening:jinx"):
-                item.label = f"{emoji_jinx} Jinx"
-            elif item.custom_id in ("trivia:insure", "trivia:evening:insure"):
-                item.label = f"{emoji_insure} Insure"
-            elif item.custom_id == "trivia:rest":
-                item.label = f"{emoji_rest} Rest"
+        if isinstance(item, discord.ui.Button) and item.custom_id in labels:
+            item.label = labels[item.custom_id]
 
 
-async def _handle_jinx_button(bot, interaction: discord.Interaction) -> None:
-    """Shared callback that shows the jinx target selection (daytime or preload)."""
-    attacker_id = str(interaction.user.id)
+def _powerup_manager(bot):
+    return bot.game.managers.get("powerup")
 
-    # Early check: can the player use jinx right now?
-    manager = bot.game.managers.get("powerup")
-    if manager:
-        can_use, reason = manager.can_jinx(attacker_id, bot.game.daily_question_id)
-        if not can_use:
-            await interaction.response.send_message(reason, ephemeral=True)
+
+def _active_question_id(bot) -> int | None:
+    """Return today's question id while a question is live, else None."""
+    return bot.game.daily_question_id if bot.game.daily_q else None
+
+
+def build_powerup_hub(
+    bot, player_id, notice: str = ""
+) -> tuple[str, discord.ui.View | None]:
+    """Return the private Power-ups HUD content and its view for a player."""
+    manager = _powerup_manager(bot)
+    if manager is None:
+        return "Power-ups are not available.", None
+    content = manager.format_item_hub(
+        str(player_id), _active_question_id(bot) is not None
+    )
+    if notice:
+        content = f"{notice}\n\n{content}"
+    return content, PowerUpHubView(bot, str(player_id))
+
+
+async def _send_powerup_hub(bot, interaction: discord.Interaction) -> None:
+    """Open the private Power-ups HUD as a new ephemeral message."""
+    content, view = build_powerup_hub(bot, interaction.user.id)
+    if view is None:
+        await interaction.response.send_message(content, ephemeral=True)
+        return
+    await interaction.response.send_message(content, view=view, ephemeral=True)
+
+
+async def _show_powerup_hub(
+    bot, interaction: discord.Interaction, player_id: str, notice: str = ""
+) -> None:
+    """Refresh the ephemeral Power-ups message in place with the current bank."""
+    content, view = build_powerup_hub(bot, player_id, notice)
+    await interaction.response.edit_message(content=content, view=view)
+
+
+async def _fire_active_item(
+    bot,
+    interaction: discord.Interaction,
+    player_id: str,
+    item: str,
+    target_id: str | None = None,
+) -> None:
+    """Use Slot 1, refresh the private HUD, and post public outcomes."""
+    manager = _powerup_manager(bot)
+    if manager is None:
+        await interaction.response.edit_message(
+            content="Power-ups are not available.", view=None
+        )
+        return
+    try:
+        outcome = manager.use_active_item(
+            player_id,
+            _active_question_id(bot),
+            target_id=target_id,
+            expected_item=item,
+        )
+    except PowerUpError as e:
+        await _show_powerup_hub(bot, interaction, player_id, f"⚠️ {e}")
+        return
+    except Exception as e:
+        logging.error(f"Error using power-up: {e}")
+        await _show_powerup_hub(
+            bot, interaction, player_id, "❌ Something went wrong. Please try again."
+        )
+        return
+
+    if getattr(outcome, "public", False) and interaction.channel:
+        await _show_powerup_hub(
+            bot, interaction, player_id, "✅ Posted to the channel."
+        )
+        await interaction.channel.send(outcome)
+        return
+    await _show_powerup_hub(bot, interaction, player_id, str(outcome))
+
+
+async def _discard_active_item(
+    bot, interaction: discord.Interaction, player_id: str, item: str
+) -> None:
+    """Discard Slot 1 and refresh the private HUD."""
+    manager = _powerup_manager(bot)
+    if manager is None:
+        await interaction.response.edit_message(
+            content="Power-ups are not available.", view=None
+        )
+        return
+    try:
+        outcome = manager.discard_active_item(
+            player_id, _active_question_id(bot), expected_item=item
+        )
+    except PowerUpError as e:
+        await _show_powerup_hub(bot, interaction, player_id, f"⚠️ {e}")
+        return
+    except Exception as e:
+        logging.error(f"Error discarding power-up: {e}")
+        await _show_powerup_hub(
+            bot, interaction, player_id, "❌ Something went wrong. Please try again."
+        )
+        return
+    await _show_powerup_hub(bot, interaction, player_id, str(outcome))
+
+
+class PowerUpHubView(discord.ui.View):
+    """Private FIFO bank HUD with Use / Discard actions for Slot 1."""
+
+    def __init__(self, bot, player_id: str):
+        super().__init__(timeout=POWERUP_MENU_TIMEOUT)
+        self.bot = bot
+        self.player_id = str(player_id)
+        manager = _powerup_manager(bot)
+        bank = manager.get_player_bank(self.player_id) if manager else []
+        self.active_item = bank[0] if bank else None
+        can_act = self.active_item is not None and _active_question_id(bot) is not None
+
+        if self.active_item and manager:
+            self.use_button.label = f"⚡ Use {manager.item_name(self.active_item)}"
+        self.use_button.disabled = not can_act
+        self.discard_button.disabled = not can_act
+
+    @discord.ui.button(
+        label="⚡ Use",
+        style=discord.ButtonStyle.primary,
+        custom_id="powerups:use",
+    )
+    async def use_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Open the Slot 1 confirmation (or Steal target picker)."""
+        manager = _powerup_manager(self.bot)
+        if manager is None or self.active_item is None:
+            await _show_powerup_hub(self.bot, interaction, self.player_id)
             return
 
-    jinx_description = (
-        "**JINX** — Pay 2 streak days to siphon 25% of the target's points. "
-        "Get 1 streak day back if they don't solve today's question.\n\n"
-        "Can be used for preloading if no question is active.\n\n"
-        "Select a player to jinx:"
-    )
-    view = JinxSelectView(bot, attacker_id)
-    if view.select.disabled:
-        await interaction.response.send_message(
-            "No eligible targets to jinx. All available players are either already jinxed, resting, or you've been attacked by them.",
-            ephemeral=True,
+        can_use, reason = manager.can_use_active_item(
+            self.player_id, _active_question_id(self.bot)
         )
-    else:
-        await interaction.response.send_message(
-            jinx_description, view=view, ephemeral=True
-        )
-
-
-async def _handle_insure_button(bot, interaction: discord.Interaction) -> None:
-    """Shared callback that shows the insure confirmation (daytime or preload)."""
-    player_id = str(interaction.user.id)
-
-    # Early check: can the player use insure right now?
-    manager = bot.game.managers.get("powerup")
-    if manager:
-        can_use, reason = manager.can_insure(player_id, bot.game.daily_question_id)
         if not can_use:
-            await interaction.response.send_message(reason, ephemeral=True)
+            await _show_powerup_hub(
+                self.bot, interaction, self.player_id, f"⚠️ {reason}"
+            )
+            return
+        bank = manager.get_player_bank(self.player_id)
+        if not bank or bank[0] != self.active_item:
+            await _show_powerup_hub(
+                self.bot, interaction, self.player_id, "⚠️ Your bank changed."
+            )
             return
 
-    insure_description = (
-        "**INSURE** — Pay 1 streak day. If you're jinxed, the theft is cut in "
-        "half. If not, and you solve today's question, get +15 pts at end of day.\n\n"
-        "Can't be bought after a jinx has landed on you. Can be used for preloading "
-        "if no question is active.\n\n"
-        "⚠️ Confirm to buy insurance?"
+        item = self.active_item
+        prompt = manager.format_item_confirmation(self.player_id, item)
+        if item == "steal":
+            view = StealTargetSelectView(
+                self.bot,
+                self.player_id,
+                manager.get_valid_steal_targets(self.player_id),
+            )
+        else:
+            view = ItemConfirmView(self.bot, self.player_id, item, action="use")
+        await interaction.response.edit_message(content=prompt, view=view)
+
+    @discord.ui.button(
+        label=f"{DISCARD_EMOJI} Discard",
+        style=discord.ButtonStyle.secondary,
+        custom_id="powerups:discard",
     )
-    await interaction.response.send_message(
-        insure_description, view=InsureConfirmationView(bot), ephemeral=True
+    async def discard_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Ask for confirmation before permanently discarding Slot 1."""
+        manager = _powerup_manager(self.bot)
+        if manager is None or self.active_item is None:
+            await _show_powerup_hub(self.bot, interaction, self.player_id)
+            return
+        await interaction.response.edit_message(
+            content=manager.format_discard_confirmation(self.active_item),
+            view=ItemConfirmView(
+                self.bot, self.player_id, self.active_item, action="discard"
+            ),
+        )
+
+
+class ItemConfirmView(discord.ui.View):
+    """One-line Confirm / Back prompt for using or discarding Slot 1."""
+
+    def __init__(self, bot, player_id: str, item: str, action: str = "use"):
+        super().__init__(timeout=POWERUP_MENU_TIMEOUT)
+        self.bot = bot
+        self.player_id = str(player_id)
+        self.item = item
+        self.action = action
+        if action == "discard":
+            self.confirm_button.label = f"{DISCARD_EMOJI} Confirm Discard"
+            self.confirm_button.style = discord.ButtonStyle.danger
+
+    @discord.ui.button(
+        label="Confirm",
+        style=discord.ButtonStyle.success,
+        custom_id="powerups:confirm",
     )
+    async def confirm_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Fire or discard Slot 1."""
+        if self.action == "discard":
+            await _discard_active_item(self.bot, interaction, self.player_id, self.item)
+        else:
+            await _fire_active_item(self.bot, interaction, self.player_id, self.item)
+
+    @discord.ui.button(
+        label="← Back",
+        style=discord.ButtonStyle.secondary,
+        custom_id="powerups:back",
+    )
+    async def back_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Return to the Power-ups HUD."""
+        await _show_powerup_hub(self.bot, interaction, self.player_id)
+
+
+class StealTargetSelectView(discord.ui.View):
+    """Dropdown of eligible Steal targets (sorted by standings) plus Back."""
+
+    def __init__(self, bot, player_id: str, targets: list[tuple[str, str]]):
+        super().__init__(timeout=POWERUP_MENU_TIMEOUT)
+        self.bot = bot
+        self.player_id = str(player_id)
+        options = [
+            discord.SelectOption(label=name[:100] or target_id, value=target_id)
+            for target_id, name in targets[:MAX_SELECT_OPTIONS]
+        ]
+        if options:
+            self.select.options = options
+        else:
+            self.select.options = [
+                discord.SelectOption(label="No eligible targets", value="none")
+            ]
+            self.select.disabled = True
+
+    @discord.ui.select(
+        cls=discord.ui.Select,
+        placeholder="Choose a rival to steal from...",
+        min_values=1,
+        max_values=1,
+        custom_id="powerups:steal_select",
+    )
+    async def select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        """Fire Steal at the chosen rival."""
+        if not select.values:
+            await _show_powerup_hub(
+                self.bot, interaction, self.player_id, "⚠️ No target selected."
+            )
+            return
+        await _fire_active_item(
+            self.bot, interaction, self.player_id, "steal", target_id=select.values[0]
+        )
+
+    @discord.ui.button(
+        label="← Back",
+        style=discord.ButtonStyle.secondary,
+        custom_id="powerups:steal_back",
+    )
+    async def back_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Return to the Power-ups HUD."""
+        await _show_powerup_hub(self.bot, interaction, self.player_id)
 
 
 async def _handle_admin_button(bot, interaction: discord.Interaction) -> None:
@@ -668,7 +766,7 @@ async def _handle_admin_button(bot, interaction: discord.Interaction) -> None:
 
 
 class GameActionView(discord.ui.View):
-    """Main view with buttons for Answer, Jinx, Insure, Rest, and Admin.
+    """Main view with buttons for Answer, Power-ups, Rest, and Admin.
 
     Registered with the bot alongside EveningActionView; sub-views are shown
     via the button callbacks.
@@ -723,26 +821,15 @@ class GameActionView(discord.ui.View):
         await interaction.response.send_modal(modal)
 
     @discord.ui.button(
-        label="Jinx",
+        label="Power-ups",
         style=discord.ButtonStyle.secondary,
-        custom_id="trivia:jinx",
+        custom_id="trivia:powerups",
     )
-    async def jinx_button(
+    async def powerups_button(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ):
-        """Button callback that shows the jinx target selection."""
-        await _handle_jinx_button(self.bot, interaction)
-
-    @discord.ui.button(
-        label="Insure",
-        style=discord.ButtonStyle.secondary,
-        custom_id="trivia:insure",
-    )
-    async def insure_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        """Button callback that shows the insure confirmation."""
-        await _handle_insure_button(self.bot, interaction)
+        """Button callback that opens the private Power-ups HUD."""
+        await _send_powerup_hub(self.bot, interaction)
 
     @discord.ui.button(
         label="Rest",
@@ -773,7 +860,7 @@ class GameActionView(discord.ui.View):
 
         rest_description = (
             "**REST** — Skip today's question, keep your streak, and stack a bonus for your next answer. "
-            "Incoming jinx will be blocked.\n\n"
+            "Incoming attacks will whiff.\n\n"
             "⚠️ Confirm to rest today?"
         )
         view = RestConfirmationView(self.bot)
@@ -794,37 +881,11 @@ class GameActionView(discord.ui.View):
 
 
 class EveningActionView(discord.ui.View):
-    """Persistent view for the evening message with Jinx, Insure, and Admin buttons.
-
-    Only Jinx and Insure support overnight preloading (Answer and Rest do not).
-    """
+    """Persistent view for the evening message with the Admin button."""
 
     def __init__(self, bot):
         super().__init__(timeout=None)  # No timeout for persistence
         self.bot = bot
-        _apply_powerup_emojis(self, bot)
-
-    @discord.ui.button(
-        label="Jinx",
-        style=discord.ButtonStyle.secondary,
-        custom_id="trivia:evening:jinx",
-    )
-    async def jinx_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        """Button callback that shows the jinx target selection."""
-        await _handle_jinx_button(self.bot, interaction)
-
-    @discord.ui.button(
-        label="Insure",
-        style=discord.ButtonStyle.secondary,
-        custom_id="trivia:evening:insure",
-    )
-    async def insure_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        """Button callback that shows the insure confirmation."""
-        await _handle_insure_button(self.bot, interaction)
 
     @discord.ui.button(
         label="⚙️ Admin",

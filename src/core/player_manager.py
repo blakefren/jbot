@@ -53,6 +53,16 @@ class PlayerManager:
         self.data_manager.set_streak(pid, streak)
         self._set_season_streak(pid, streak)
 
+    def get_item_bank(self, player_id: str) -> list[str]:
+        """Returns a player's Mystery Box item bank queue."""
+        pid = self._normalize_id(player_id)
+        return self.data_manager.get_item_bank(pid)
+
+    def set_item_bank(self, player_id: str, items: list[str] | tuple[str, ...]):
+        """Persists a player's Mystery Box item bank queue."""
+        pid = self._normalize_id(player_id)
+        self.data_manager.set_item_bank(pid, items)
+
     def adjust_season_score(self, player_id: str, amount: int):
         """Adjusts a player's season score, if an active season exists."""
         pid = self._normalize_id(player_id)

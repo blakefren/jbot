@@ -1,9 +1,9 @@
 ---
 name: powerup-change
 description: >-
-  Use when changing jbot scoring, bonuses, streaks, or power-ups (jinx, rest,
-  insure), including overnight pre-loading and retroactive targeting. Keeps live
-  play, event replay, the simulation, and player docs in sync.
+  Use when changing jbot scoring, bonuses, streaks, or power-ups (Mystery Box
+  items and rest), including FIFO bank settlement and retroactive targeting.
+  Keeps live play, event replay, the simulation, and player docs in sync.
 ---
 
 # Changing scoring or power-ups
@@ -22,20 +22,28 @@ extend it for new rules.
 
 - `DailyPlayerState` (`src/core/state.py`) is the single source of truth for
   a round. Increment `guesses_count` for every guess in both live and replay.
-- `streak_delta` records streak costs already persisted (`jinx` and `insure`),
-  so replay doesn't charge them twice; late-day activations recalculate today's
-  earned streak bonus downward immediately.
-- End-of-day unattacked `insure` payouts (`insure_bonuses`) run **before** Crowd
-  Wisdom in `reduce_end_of_day()` and `apply_crowd_wisdom_bonus()` so Crowd
-  Wisdom multiplies them and evening roles/leaderboards reflect them; derived
-  `"insure_bonus"`, `"crowd_wisdom"`, and `"rest_wakeup"` rows in `powerup_usage`
-  are skipped during simulator event dispatch.
-- Overnight pre-loads (`jinx_preload`, `insure_preload`) are stored with
-  `question_id = NULL`, re-validated for streak/conflicts, and promoted +
-  charged by `PowerUpManager.hydrate_pending_powerups()` when the next question
-  is set (invalid preloads are deleted so setup never aborts).
-- Every power-up runs in one transaction under `@serialize_game_action`, with
-  `snapshot_transaction_state` / `restore_transaction_state` around it.
+- `ordinary_points` (`base + try + before_hint + fastest + streak`) is the
+  single base for every percentage modifier (`rest`, `boost`, `superboost`,
+  `pickpocket`, `steal`, `heist`, `crowd_wisdom`). Modifiers are additive and
+  non-stealable, so `Early ≡ Late` holds in every ordering.
+- Each player's 2-slot sliding FIFO `item_bank` (`players.item_bank`) is
+  snapshotted in `daily_player_states.item_bank` for mid-day skip rollback and
+  reset to `[]` on broken streak (`💔`) and season rollover.
+- Two-step evening lifecycle: `apply_crowd_wisdom_bonus()` credits unattacked
+  Tier-1 `shield_bonuses`, deferred `freebie_bonuses`, and
+  `crowd_wisdom_bonuses` **before** `RolesGameMode` and the evening leaderboard;
+  `end_daily_game()` resets broken streaks and runs the 3-step
+  `settle_mystery_boxes()` (clear `💔` banks, slide full `2/2` participant
+  banks, roll 1 box per active participant bottom-up with max 1 `heist` across
+  all banks).
+- `DailyGameSimulator` skips derived/audit rows (`rest_wakeup`, `crowd_wisdom`,
+  `shield_bonus`, `freebie_bonus`, legacy `insure_bonus`, `discard:*`,
+  `item_grant:*`) and replays persisted `target_user_id` values without
+  re-rolling random/auto targets.
+- Every power-up runs in one `DataManager.transaction()` under
+  `@serialize_game_action`, with `snapshot_transaction_state` /
+  `restore_transaction_state` around it. Interactive menu confirmations pass
+  `expected_item` to reject stale Slot-1 prompts.
 
 ## Checklist
 

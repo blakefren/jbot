@@ -228,50 +228,41 @@ class TestVerifyDailyPlay(unittest.TestCase):
         report = GameRunner.format_verify_report(10, diffs)
         self.assertIn("-50", report)
 
-    def test_rest_bonus_with_retroactive_jinx(self):
+    def test_rest_bonus_with_retroactive_steal(self):
         """
-        Verifies the rest bonus + retroactive jinx scenario through verify_daily_play.
+        Verifies the rest bonus + retroactive steal scenario through verify_daily_play.
 
-        This is the scenario behind the Q408/Q403 score verification alerts. The rest
-        bonus is now immune to jinx, so the simulator and the DB must agree on that.
+        Rest bonus is immune to steal (which scales off ordinary_points only),
+        so the simulator and DB must agree on that.
 
         Scenario:
         - Player A: score=100, streak=0, pending_rest_multiplier=0.2 (20%)
-        - Player A guesses correctly → scores 140 (base + bonuses)
-        - Rest multiplier applied: 140 * 0.2 = 28 rest bonus
-        - Player A's total earned: 168
-        - Player B jinxes retroactively → transfers 25% of 140 (rest bonus excluded)
-          = 35 points
+        - Player A guesses correctly -> ordinary_points=140
+        - Rest multiplier applied: 140 * 0.2 = 28 rest bonus -> 168 earned
+        - Player B steals retroactively -> transfers 25% of 140 = 35 points
         - Player A final: 100 + 168 - 35 = 233
         - Player B final: 0 + 35 = 35
         """
         player_a_id = "player_a"
         player_b_id = "player_b"
 
-        # Initial state: A has rest multiplier, B doesn't
         self._add_player(player_a_id, 100, 0, season_points=50, name="Alice", rest=0.2)
         self._add_player(player_b_id, 0, 0, season_points=0, name="Bob")
         question_id = self._start_day()
 
-        # Events: A guesses correctly, B jinxes retroactively (after A answered)
         self._guess(player_a_id)
-        self._powerup(player_b_id, "jinx", player_a_id, "2024-01-15 10:05:00")
+        self._powerup(player_b_id, "steal", player_a_id, "2024-01-15 10:05:00")
 
-        # DB state: Matches expected from simulator
-        # A: 100 initial + 168 earned - 35 jinx = 233 final
-        # B: 0 initial + 35 from jinx = 35 final
-        # Season: A: 50 + 168 - 35 = 183; B: 0 + 35 = 35
         self._set_db_state(player_a_id, 233, 1, season_points=183)
         self._set_db_state(player_b_id, 35, 0, season_points=35)
 
         result = self.game_runner.verify_daily_play(question_id)
 
-        # If the rest bonus is correctly excluded from jinx, no diffs should be found
         self.assertEqual(
             result,
             [],
             "verify_daily_play should find no diffs when the rest bonus is excluded "
-            "from jinx transfers. If this fails, jinx logic is wrong.",
+            "from steal transfers.",
         )
 
 
