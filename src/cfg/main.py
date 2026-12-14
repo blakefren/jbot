@@ -1,5 +1,4 @@
 import os
-import shutil
 from dotenv import load_dotenv
 import logging
 import tomllib
@@ -13,12 +12,17 @@ SOURCES_TOML_PATH = os.path.join(BASE_DIR, "sources.toml")
 
 def load_config():
     """
-    Load the .env file. If it doesn't exist, create it from the template.
+    Load configuration from .env (overrides/secrets) and .env.template (defaults).
+
+    Precedence (highest to lowest):
+    1. Existing process environment variables (e.g. Railway / shell)
+    2. Local .env file (optional overrides and secrets)
+    3. .env.template (version-controlled defaults)
     """
-    if not os.path.exists(ENV_PATH):
-        logging.info(f"Creating .env file from template: {ENV_TEMPLATE_PATH}")
-        shutil.copy(ENV_TEMPLATE_PATH, ENV_PATH)
-    load_dotenv(dotenv_path=ENV_PATH)
+    if os.path.exists(ENV_PATH):
+        load_dotenv(dotenv_path=ENV_PATH, override=False)
+    if os.path.exists(ENV_TEMPLATE_PATH):
+        load_dotenv(dotenv_path=ENV_TEMPLATE_PATH, override=False)
 
 
 class MissingConfigurationError(Exception):

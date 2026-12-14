@@ -1,33 +1,66 @@
 import unittest
 import os
-from unittest.mock import patch, mock_open, MagicMock
-from src.cfg.main import ConfigReader, load_config, MissingConfigurationError
+import tempfile
+from unittest.mock import patch, call
+from src.cfg.main import (
+    ConfigReader,
+    load_config,
+    MissingConfigurationError,
+    ENV_PATH,
+    ENV_TEMPLATE_PATH,
+)
 
 
 class TestConfigReader(unittest.TestCase):
     @patch("src.cfg.main.load_dotenv")
-    @patch("shutil.copy")
     @patch("os.path.exists")
-    def test_load_config_creates_env_if_not_exists(
-        self, mock_exists, mock_copy, mock_load_dotenv
-    ):
-        """Test that .env file is created from template if it doesn't exist."""
-        mock_exists.return_value = False
-        load_config()
-        mock_copy.assert_called_once()
-        mock_load_dotenv.assert_called_once()
-
-    @patch("src.cfg.main.load_dotenv")
-    @patch("shutil.copy")
-    @patch("os.path.exists")
-    def test_load_config_does_not_create_env_if_exists(
-        self, mock_exists, mock_copy, mock_load_dotenv
-    ):
-        """Test that .env file is not created if it already exists."""
+    def test_load_config_loads_env_then_template(self, mock_exists, mock_load_dotenv):
+        """Test that .env is loaded before .env.template so overrides take precedence."""
         mock_exists.return_value = True
         load_config()
-        mock_copy.assert_not_called()
-        mock_load_dotenv.assert_called_once()
+        self.assertEqual(
+            mock_load_dotenv.call_args_list,
+            [
+                call(dotenv_path=ENV_PATH, override=False),
+                call(dotenv_path=ENV_TEMPLATE_PATH, override=False),
+            ],
+        )
+
+    @patch("src.cfg.main.load_dotenv")
+    @patch("os.path.exists")
+    def test_load_config_without_env_uses_template(self, mock_exists, mock_load_dotenv):
+        """Test that missing .env falls back to .env.template without copying."""
+        mock_exists.side_effect = lambda p: p == ENV_TEMPLATE_PATH
+        load_config()
+        mock_load_dotenv.assert_called_once_with(
+            dotenv_path=ENV_TEMPLATE_PATH, override=False
+        )
+
+    def test_load_config_precedence(self):
+        """Test process env > .env (including empty overrides) > .env.template."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = os.path.join(tmpdir, ".env")
+            template_file = os.path.join(tmpdir, ".env.template")
+            with open(env_file, "w", encoding="utf-8") as f:
+                f.write("TEST_OVERRIDE=from_env\nTEST_EMPTY=\n")
+            with open(template_file, "w", encoding="utf-8") as f:
+                f.write(
+                    "TEST_PROC=from_template\n"
+                    "TEST_OVERRIDE=from_template\n"
+                    "TEST_EMPTY=from_template\n"
+                    "TEST_DEFAULT=from_template\n"
+                )
+
+            with (
+                patch("src.cfg.main.ENV_PATH", env_file),
+                patch("src.cfg.main.ENV_TEMPLATE_PATH", template_file),
+                patch.dict(os.environ, {"TEST_PROC": "from_process"}, clear=True),
+            ):
+                load_config()
+                self.assertEqual(os.environ["TEST_PROC"], "from_process")
+                self.assertEqual(os.environ["TEST_OVERRIDE"], "from_env")
+                self.assertEqual(os.environ["TEST_EMPTY"], "")
+                self.assertEqual(os.environ["TEST_DEFAULT"], "from_template")
 
     @patch("src.cfg.main.ConfigReader.validate_config")
     @patch.dict(os.environ, {"JBOT_KEY1": "value1"})
