@@ -12,3 +12,5 @@ litestream-restore.yml
 /.vscode
 .coverage
 .claude/settings.local.json
+*.db-wal
+*.db-shm
