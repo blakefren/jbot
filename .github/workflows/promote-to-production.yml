@@ -4,6 +4,8 @@ on:
   schedule:
     # 05:05 UTC = 21:05 PST (UTC-8) / 22:05 PDT (UTC-7) — always after game hours.
     - cron: '5 5 * * *'
+    # 14:05 UTC = 06:05 PST (UTC-8) / 07:05 PDT (UTC-7) — catches late-night changes before morning.
+    - cron: '5 14 * * *'
   workflow_dispatch:
     inputs:
       skip_ci_check:

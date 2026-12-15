@@ -9,9 +9,9 @@ description: >-
 
 Railway builds the `Dockerfile` and deploys from the `production` branch, which
 `.github/workflows/promote-to-production.yml` fast-forwards from `main`
-nightly at `05:05 UTC` (9:05 PM PST / 10:05 PM PDT) only when `main` has new
-green commits. Trigger that workflow manually via `workflow_dispatch` for an
-urgent deploy.
+twice daily at `05:05 UTC` (9:05 PM PST / 10:05 PM PDT) and `14:05 UTC`
+(6:05 AM PST / 7:05 AM PDT) only when `main` has new green commits. Trigger that
+workflow manually via `workflow_dispatch` for an urgent deploy.
 
 ## Layout
 
