@@ -428,7 +428,7 @@ class TestMysteryBoxReducer(unittest.TestCase):
         )
         self.assertEqual(target, "p2")
 
-        # Falls back to eligible dormant players when no active rival is available
+        # Falls back to eligible dormant players when no active player is available
         fallback = self.reducer.pick_pickpocket_target(
             daily_state={},
             attacker_id="p1",

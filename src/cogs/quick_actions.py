@@ -721,13 +721,13 @@ class StealTargetSelectView(discord.ui.View):
 
     @discord.ui.select(
         cls=discord.ui.Select,
-        placeholder="Choose a rival to steal from...",
+        placeholder="Choose a player to steal from...",
         min_values=1,
         max_values=1,
         custom_id="powerups:steal_select",
     )
     async def select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        """Fire Steal at the chosen rival."""
+        """Fire Steal at the chosen player."""
         if not select.values:
             await _show_powerup_hub(
                 self.bot, interaction, self.player_id, "⚠️ No target selected."

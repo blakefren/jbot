@@ -27,7 +27,7 @@ Every morning, one shared trivia question drops in your Discord channel. You hav
 Every player who plays (solves, guesses, or rests) earns one free **❓ Mystery Box** at the evening reveal, weighted by standings. Players hold up to 2 items (Active + On Deck) and use them from the **❓ Power-ups** button or `/power use`:
 
 * **Freebie** (+10 pts) and **Shield** (blocks Pickpocket/Steal, or +10 pts if unattacked) — mostly for leaders.
-* **Pickpocket** (20%, random rival), **Steal** (25%, chosen rival), and **Heist** (30% from the leader, pierces Shield, max one on the server) — steal a share of a rival's daily points.
+* **Pickpocket** (20%, random player), **Steal** (25%, chosen player), and **Heist** (30% from the leader, pierces Shield, max one on the server) — steal a share of a player's daily points.
 * **Boost** (+25%) and **Superboost** (+35% and blocks every attack) — multiply your own daily points.
 * **Rest** (`/power rest`): Skip today's question while freezing your streak and dodging any incoming attack. Earn a rank-scaled, steal-immune score multiplier on your next correct answer — bigger boosts the further down the standings you are.
 

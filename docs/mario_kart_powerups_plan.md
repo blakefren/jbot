@@ -116,14 +116,14 @@ The channel button uses the **`❓` Mystery Box** icon, and the 7 power-ups use 
 
 #### 🎲 Pickpocket (`pickpocket`) — *Random Steal (20%)*
 
-- **Targeting**: **Random eligible active rival** (no target selector).
+- **Targeting**: **Random eligible active player** (no target selector).
   - Eligible pool: Non-self, non-resting players not yet targeted by an attack today.
   - **Active-player filter**: Draws from eligible players who have acted today or participated in the current season / last 14 days (falling back to all eligible players only if empty) so hits don't waste on dormant accounts.
 - **Effect**: Steals **`20%`** (`JBOT_PICKPOCKET_RATIO=0.20`) of `target.ordinary_points` when they solve (or immediately if retroactive). Blocked by `🛡️ Shield` and `🌟 Superboost`.
 
 #### 🥷 Steal (`steal`) — *Targeted Steal (25%)*
 
-- **Targeting**: **Chosen rival** (not self, not resting, not already targeted by an attack today).
+- **Targeting**: **Chosen player** (not self, not resting, not already targeted by an attack today).
 - **Effect**: Steals **`25%`** (`JBOT_STEAL_RATIO=0.25`) of `target.ordinary_points` when they solve (or immediately if retroactive). Blocked by `🛡️ Shield` and `🌟 Superboost`.
 
 #### 👑 Heist (`heist`) — *Leader Vault Job (30%, Pierces Shield, Max 1 Held)*
@@ -171,9 +171,9 @@ Using standings rank fraction `r ∈ [0.0, 1.0]` (`0.0` = 1st place, `1.0` = las
 
 | Scenario | Outcome |
 | --- | --- |
-| Attacker fires `🎲 Pickpocket` (`Slot 1`) then `🥷 Steal` (`Slot 2`) | Allowed — hits two **different** eligible rivals; attacker collects both steals |
+| Attacker fires `🎲 Pickpocket` (`Slot 1`) then `🥷 Steal` (`Slot 2`) | Allowed — hits two **different** eligible players; attacker collects both steals |
 | Player A steals from Player B -> Player B holds `🥷 Steal` and targets Player A back | **Allowed** — steals only touch `ordinary_points` (no ping-pong loop) |
-| #1 was already targeted today -> trailing player opens `👑 Heist` | Confirmation shows `Heist` locking onto #2 (highest-ranked untargeted non-resting rival) |
+| #1 was already targeted today -> trailing player opens `👑 Heist` | Confirmation shows `Heist` locking onto #2 (highest-ranked untargeted non-resting player) |
 | Player fires `🚀 Boost` (`+25%`) then `🚀 Boost` (`+25%`) | Allowed — additive `+50%` of `ordinary_points` (`Early+Early`, `Early+Late`, and `Late+Late` match) |
 | Player fires `🪙 Freebie` early, then later clicks `😴 Rest` (or misses) | Allowed — `+10` `Freebie` points bundled into the `😴 Rest` announcement (or granted silently at `8:00 PM` EoD if missed); `Freebie` is also usable after resting |
 | Player fires `🛡️ Shield` then `🌟 Superboost` | Allowed — upgrades Tier 1 (`Shield`) -> Tier 2 (`Superboost`, blocks `Heist`) + `+35%` boost; no `+10` EOD `Shield` payout |
@@ -217,7 +217,7 @@ Evening Reveal (EveningActionView):
 
 - **Buttons (Daytime)**: `[ ⚡ Use 🪙 Freebie ]` · `[ 🗑️ Discard ]`
   - After using or discarding `Slot 1`, the ephemeral message refreshes in-place (or shows a `[ Next Power-up -> ]` button when a public action finishes) so `Slot 2` is immediately actionable.
-  - Choosing `🥷 Steal` edits in-place to `StealTargetSelectView` (dropdown of eligible rivals sorted by score descending + `[ ← Back ]`).
+  - Choosing `🥷 Steal` edits in-place to `StealTargetSelectView` (dropdown of eligible players sorted by score descending + `[ ← Back ]`).
   - Choosing any other item edits in-place to a 1-line confirmation (`[ Confirm ]` · `[ ← Back ]`, naming the resolved leader target for `👑 Heist`).
 - **Overnight (`/power` when no active question)**: Displays your current bank (including tonight's `8:00 PM` drop) with action buttons disabled (`"Items unlock at 8:00 AM when the next question posts"`).
 - **Hybrid Slash Commands (`src/cogs/power.py`)**:
@@ -370,8 +370,8 @@ Evaluation of candidate MK8-inspired power-ups to consider after gathering real-
    - **Spoiler-free planting**: Accept any trap string silently and always evaluate **correctness before landmines** in `reduce_guess`. Planting the real answer never leaks correctness, and `/admin add_answer` automatically self-heals on replay.
    - **Implementation**: Add a nullable `payload TEXT` column to `powerup_usage` (persisting the trap text for `DailyGameSimulator` replay), fuzzy-match incoming wrong guesses via `AnswerChecker`, and add a `TextInput` modal from `PowerUpHubView` (plus an optional text arg on `/power use`).
 
-2. **👻 `loot` (Boo / Ghost)** — *Steal a rival's Slot-1 item (FIFO) + untargetable today*:
-   - **Rules**: Randomly selects a non-self rival with `len(item_bank) > 0`, pops `victim_bank[0]` into the actor's newly vacated slot (preserving `2/2` capacity and the global `1-in-circulation` `Heist` cap), and makes the actor untargetable/immune for the day. Disabled when no rival holds an item.
+2. **👻 `loot` (Boo / Ghost)** — *Steal a player's Slot-1 item (FIFO) + untargetable today*:
+   - **Rules**: Randomly selects a non-self player with `len(item_bank) > 0`, pops `victim_bank[0]` into the actor's newly vacated slot (preserving `2/2` capacity and the global `1-in-circulation` `Heist` cap), and makes the actor untargetable/immune for the day. Disabled when no other player holds an item.
    - **Visibility**: Public announcement naming the victim without revealing *which* item was stolen (e.g., *"👻 @Alice vanished into the shadows and pilfered an item from @Bob!"*), keeping the stolen item secret while explaining why `@Bob`'s slot moved and `@Alice` is untargetable.
    - **Implementation**: No schema change. Mutate both `item_bank` rows in one `DataManager.transaction()` and log `("loot", target_user_id=victim_id)`. Replay stays simple: `DailyGameSimulator` only applies the day's untargetability/immunity (subsequent use of the stolen item logs its own `powerup_usage` row), and morning `daily_player_states.item_bank` snapshots already cover `/admin skip` rollback.
 

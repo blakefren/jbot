@@ -158,18 +158,18 @@ class PowerUpManager(BaseManager):
             ),
             "pickpocket": (
                 f"Steals {pct(reducer.pickpocket_ratio)} of a random active "
-                "rival's daily points."
+                "player's daily points."
             ),
             "steal": (
                 f"Steals {pct(reducer.steal_ratio)} of the daily points of a "
-                "rival you choose."
+                "player you choose."
             ),
             "boost": (
                 f"+{pct(reducer.boost_multiplier)} on your daily points when you "
                 "solve today."
             ),
             "heist": (
-                "Locks onto the highest-ranked available rival — steals "
+                "Locks onto the available leader — steals "
                 f"{pct(reducer.heist_ratio)} and pierces {self.emoji_shield} Shield!"
             ),
             "superboost": (
@@ -213,16 +213,18 @@ class PowerUpManager(BaseManager):
         name = f"{self.item_emoji(item)} **{self.item_label(item)}**"
         if item == "steal":
             pct = self._attack_pct_str(item)
-            return f"{name} — choose a rival to take {pct}% of their daily points from:"
+            return (
+                f"{name} — choose a player to take {pct}% of their daily points from:"
+            )
         if item == "heist":
             target = self.resolve_heist_target(str(player_id))
-            target_name = target[1] if target else "the top available rival"
+            target_name = target[1] if target else "the available leader"
             return (
                 f"Fire {name} on **{target_name}**? " f"{self.item_description(item)}"
             )
         if item == "pickpocket":
             return (
-                f"Fire {name} at a random active rival? {self.item_description(item)}"
+                f"Fire {name} at a random active player? {self.item_description(item)}"
             )
         return f"Use {name}? {self.item_description(item)}"
 
@@ -626,7 +628,7 @@ class PowerUpManager(BaseManager):
         if target_id is not None and item != "steal":
             raise PowerUpError(
                 f"{self.item_name(item)} does not take a target — only "
-                f"{self.item_name('steal')} lets you choose a rival."
+                f"{self.item_name('steal')} lets you choose a player."
             )
         resolved_target_id: str | None = None
         target_name = ""
@@ -634,7 +636,7 @@ class PowerUpManager(BaseManager):
         if item == "steal":
             if not target_id:
                 raise PowerUpError(
-                    "Choose a rival to steal from (e.g. `/power use target:@player`)."
+                    "Choose a player to steal from (e.g. `/power use target:@player`)."
                 )
             resolved_target_id = str(target_id)
             target_player = self.player_manager.get_player(resolved_target_id)

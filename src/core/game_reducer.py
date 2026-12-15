@@ -728,7 +728,7 @@ class DailyGameReducer:
         players: Mapping[str, object],
         scores: Mapping[str, int] | None = None,
     ) -> str | None:
-        """Auto-lock Heist onto the highest-ranked eligible rival."""
+        """Auto-lock Heist onto the available leader."""
         eligible = self.eligible_attack_targets(
             daily_state, attacker_id, players.keys()
         )
@@ -755,7 +755,7 @@ class DailyGameReducer:
         active_ids: AbstractSet[str] | None = None,
         rng=None,
     ) -> str | None:
-        """Choose a random eligible rival, preferring active/acted-today players."""
+        """Choose a random eligible player, preferring active/acted-today players."""
         eligible = self.eligible_attack_targets(daily_state, attacker_id, candidate_ids)
         if not eligible:
             return None

@@ -80,7 +80,7 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertNotIn("unlock", hub)
 
         self.assertIn(
-            "random active rival", self.pm.format_item_confirmation("p3", "pickpocket")
+            "random active player", self.pm.format_item_confirmation("p3", "pickpocket")
         )
         self.assertIn(
             "Fire 👑 **Heist** on **Alice**?",
@@ -91,11 +91,11 @@ class TestPowerUpManager(unittest.TestCase):
         )
         self.assertIn("gone for good", self.pm.format_discard_confirmation("boost"))
 
-        # With no eligible rivals, the Heist prompt falls back to a generic label.
+        # With no eligible players, the Heist prompt falls back to a generic label.
         for pid in ("p1", "p2"):
             self.pm.rest(pid, self.qid, "4")
         self.assertIn(
-            "the top available rival", self.pm.format_item_confirmation("p3", "heist")
+            "the available leader", self.pm.format_item_confirmation("p3", "heist")
         )
 
     def test_expected_item_rejects_stale_slot(self):
@@ -264,7 +264,7 @@ class TestPowerUpManager(unittest.TestCase):
             self.pm.use_active_item("p1", self.qid)
 
         self.stack.player_manager.set_item_bank("p1", ["steal"])
-        with self.assertRaisesRegex(PowerUpError, "Choose a rival to steal from"):
+        with self.assertRaisesRegex(PowerUpError, "Choose a player to steal from"):
             self.pm.use_active_item("p1", self.qid)
         with self.assertRaisesRegex(PowerUpError, "Invalid target"):
             self.pm.use_active_item("p1", self.qid, target_id="ghost")

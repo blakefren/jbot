@@ -233,17 +233,17 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 ### 🎲 Pickpocket (`pickpocket`)
 
-- **Targeting**: Random eligible rival (non-self, not resting, not yet attacked today). The pool prefers players who acted today or were active in the last 14 days (`get_recent_active_player_ids(days=14)`), falling back to all eligible players.
+- **Targeting**: Random eligible player (non-self, not resting, not yet attacked today). The pool prefers players who acted today or were active in the last 14 days (`get_recent_active_player_ids(days=14)`), falling back to all eligible players.
 - **Effect**: `JBOT_PICKPOCKET_RATIO` (default `20%`) of the target's `ordinary_points`. Blocked by Shield and Superboost.
 
 ### 🥷 Steal (`steal`)
 
-- **Targeting**: Chosen rival from the eligible list (sorted by standings, then streak, then id; the Discord dropdown shows the first 25).
+- **Targeting**: Chosen player from the eligible list (sorted by standings, then streak, then id; the Discord dropdown shows the first 25).
 - **Effect**: `JBOT_STEAL_RATIO` (default `25%`). Blocked by Shield and Superboost.
 
 ### 👑 Heist (`heist`)
 
-- **Targeting**: Auto-locks onto the highest-ranked eligible rival (standings score, then longer streak, then `player_id`), falling through to the next if #1 is resting, the attacker, or already attacked. The confirmation prompt names the resolved target; the target is re-resolved at fire time.
+- **Targeting**: Auto-locks onto the available leader (standings score, then longer streak, then `player_id`), falling through to the next if #1 is resting, the attacker, or already attacked. The confirmation prompt names the resolved target; the target is re-resolved at fire time.
 - **Effect**: `JBOT_HEIST_RATIO` (default `30%`). **Pierces Shield**; only Superboost (or Rest) stops it.
 - **Scarcity**: At most one Heist across all banks (enforced at roll time).
 
@@ -287,9 +287,9 @@ The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. Public o
 
 | Scenario | Outcome |
 |---|---|
-| Pickpocket (Slot 1) then Steal (Slot 2) | Allowed — two different rivals; attacker collects both |
+| Pickpocket (Slot 1) then Steal (Slot 2) | Allowed — two different players; attacker collects both |
 | A steals from B, then B steals from A | Allowed — retaliation is permitted |
-| #1 already attacked today, then someone fires Heist | Heist locks onto #2 (highest-ranked untargeted, non-resting rival) |
+| #1 already attacked today, then someone fires Heist | Heist locks onto #2 (highest-ranked untargeted, non-resting player) |
 | Boost + Boost | Allowed — additive `+50%` of `ordinary_points` in any early/late order |
 | Freebie early, then rest (or miss) | `+10` bundled into the rest announcement (or credited at end of day) |
 | Shield, then Superboost | Allowed — upgrades to tier 2; no `+10` Shield payout |

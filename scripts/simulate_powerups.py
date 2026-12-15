@@ -150,7 +150,7 @@ class GameState:
         return True
 
     def eligible_targets(self, attacker_id: str, at: datetime.datetime) -> list[Player]:
-        """Playable rivals an attacker can pick at time `at`."""
+        """Playable players an attacker can pick at time `at`."""
         return [
             self.players[pid]
             for pid in self.playable_ids
@@ -160,7 +160,7 @@ class GameState:
     def resolve_heist_target(
         self, attacker_id: str, at: datetime.datetime
     ) -> str | None:
-        """Highest-ranked eligible playable rival (score desc, streak desc, id asc)."""
+        """Highest-ranked eligible playable player (score desc, streak desc, id asc)."""
         for pid in self.heist_order:
             if self.is_eligible_target(attacker_id, pid, at):
                 return pid
@@ -169,7 +169,7 @@ class GameState:
     def pick_pickpocket_target(
         self, attacker_id: str, at: datetime.datetime
     ) -> str | None:
-        """Random eligible active playable rival (falls back to all eligible)."""
+        """Random eligible active playable player (falls back to all eligible)."""
         active_pool = [
             pid
             for pid in self.active_playable_ids
@@ -542,7 +542,7 @@ class AdaptiveStrategy(ProceduralStrategy):
       when days_left > 1, but always uses Slot 1 at 2/2 capacity (zero
       opportunity cost before 8:00 PM FIFO rotation).
     - Discards redundant Shield when already protected to unlock Slot 2.
-    - Targets Steal at the highest-EV eligible rival.
+    - Targets Steal at the highest-EV eligible player.
     """
 
     def decide_action(self, player_id: str, game_state: GameState) -> list[GameEvent]:
