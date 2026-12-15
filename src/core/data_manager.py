@@ -263,6 +263,19 @@ class DataManager:
             (self._serialize_item_bank(items), player_id),
         )
 
+    def update_daily_snapshot_item_bank(
+        self,
+        daily_question_id: int,
+        player_id: str,
+        items: list[str] | tuple[str, ...],
+    ):
+        """Updates a player's item_bank in the daily snapshot for the given day."""
+        self._db.execute_update(
+            "UPDATE daily_player_states SET item_bank = ? "
+            "WHERE daily_question_id = ? AND player_id = ?",
+            (self._serialize_item_bank(items), daily_question_id, player_id),
+        )
+
     def get_all_item_banks(self) -> dict[str, list[str]]:
         """Returns all players' Mystery Box item banks keyed by player ID."""
         rows = self._db.execute_query("SELECT id, item_bank FROM players")

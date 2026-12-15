@@ -1410,6 +1410,15 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         active = self.data_manager.get_recent_active_player_ids(days=14)
         self.assertEqual(active, {"season_only", "attacker", "target"})
 
+    def test_update_daily_snapshot_item_bank(self):
+        self.data_manager.create_player("p1", "Player1")
+        q = Question("Q?", "A", "Cat", 100, "test", "Hint")
+        dq_id = self.data_manager.log_daily_question(q)
+
+        self.data_manager.update_daily_snapshot_item_bank(dq_id, "p1", ["shield"])
+        snap = self.data_manager.get_daily_snapshot(dq_id)
+        self.assertEqual(snap["p1"].item_bank, ["shield"])
+
 
 class TestRollbackQuestionDay(unittest.TestCase):
     """Integration tests for DataManager.rollback_question_day using a real :memory: DB."""

@@ -441,6 +441,160 @@ class TestAdminSeasonCommand(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self._season_is_active(self.season_id))
 
 
+class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
+    """Integration tests for /admin roll_powerups using a real :memory: stack."""
+
+    def setUp(self):
+        self.stack = build_game_stack(
+            self,
+            players=(
+                ("p1", "Alice", 300, 3),
+                ("p2", "Bob", 200, 2),
+                ("p3", "Carol", 100, 1),
+                ("p4", "Dave", 50, 0),
+            ),
+            seasons=True,
+            start_day=False,
+        )
+        self.game = self.stack.game
+        self.data_manager = self.stack.data_manager
+        self.bot = MagicMock()
+        self.bot.game = self.game
+        self.cog = Admin(self.bot)
+
+        self.ctx = MagicMock()
+        self.ctx.defer = AsyncMock()
+        self.ctx.send = AsyncMock()
+        self.ctx.author = MagicMock()
+
+        today = self.data_manager.get_today()
+        self.season_id = self.data_manager.create_season(
+            "April 2026",
+            (today - timedelta(days=4)).isoformat(),
+            (today + timedelta(days=25)).isoformat(),
+        )
+        # Only p1, p2, p3 are in the active season; p4 is not.
+        for pid in ("p1", "p2", "p3"):
+            self.data_manager.initialize_player_season_score(pid, self.season_id)
+
+    async def test_dry_run_does_not_persist(self):
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="active_season", apply=False
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("Dry run", msg)
+        self.assertIn("Eligible: 3 | Granted: 3 | Skipped (non-empty): 0", msg)
+        for pid in ("p1", "p2", "p3", "p4"):
+            self.assertEqual(self.data_manager.get_item_bank(pid), [])
+
+    async def test_apply_active_season_skips_non_empty_and_updates_snapshot(self):
+        self.game.set_daily_question()
+        today_dq_id = self.game.daily_question_id
+        self.data_manager.set_item_bank("p1", ["boost"])
+
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="active_season", apply=True
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("Mystery Boxes rolled & saved", msg)
+        self.assertIn("Eligible: 3 | Granted: 2 | Skipped (non-empty): 1", msg)
+
+        self.assertEqual(self.data_manager.get_item_bank("p1"), ["boost"])
+        self.assertEqual(len(self.data_manager.get_item_bank("p2")), 1)
+        self.assertEqual(len(self.data_manager.get_item_bank("p3")), 1)
+        self.assertEqual(self.data_manager.get_item_bank("p4"), [])
+
+        # Today's snapshot is updated so /admin skip won't wipe banks.
+        snap = self.data_manager.get_daily_snapshot(today_dq_id)
+        self.assertEqual(snap["p2"].item_bank, self.data_manager.get_item_bank("p2"))
+        self.assertEqual(snap["p3"].item_bank, self.data_manager.get_item_bank("p3"))
+        # Does not block tonight's 8 PM Mystery Box settlement on today_dq_id.
+        self.assertEqual(self.data_manager.get_item_grant_user_ids(today_dq_id), set())
+
+    async def test_today_participants_scope(self):
+        self.game.set_daily_question()
+        self.game.handle_guess("p2", "Bob", "wrong")
+
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="today_participants", apply=True
+        )
+        self.assertEqual(len(self.data_manager.get_item_bank("p2")), 1)
+        self.assertEqual(self.data_manager.get_item_bank("p1"), [])
+        self.assertEqual(self.data_manager.get_item_bank("p3"), [])
+
+    async def test_today_participants_requires_active_question(self):
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="today_participants", apply=True
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("No active daily question", msg)
+
+    async def test_all_players_scope(self):
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="all_players", apply=True
+        )
+        for pid in ("p1", "p2", "p3", "p4"):
+            self.assertEqual(len(self.data_manager.get_item_bank(pid)), 1)
+
+    async def test_single_member_target(self):
+        member = MagicMock()
+        member.id = "p4"
+        member.display_name = "Dave"
+
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, member=member, apply=True
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("Target: Dave (`p4`)", msg)
+        self.assertEqual(len(self.data_manager.get_item_bank("p4")), 1)
+        for pid in ("p1", "p2", "p3"):
+            self.assertEqual(self.data_manager.get_item_bank(pid), [])
+
+    async def test_single_member_not_found(self):
+        member = MagicMock()
+        member.id = "missing"
+        member.display_name = "Ghost"
+
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, member=member, apply=True
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("Player missing not found", msg)
+
+    async def test_force_grants_even_with_existing_items_and_rotates_full_bank(self):
+        self.data_manager.set_item_bank("p1", ["boost"])
+        self.data_manager.set_item_bank("p2", ["shield", "freebie"])
+
+        await self.cog.roll_powerups.callback(
+            self.cog, self.ctx, scope="active_season", force=True, apply=True
+        )
+        msg = self.ctx.send.call_args[0][0]
+        self.assertIn("(force: True)", msg)
+        self.assertIn("Rotated out (full bank): 1", msg)
+        # p1 grew from 1 -> 2 items; p2 rotated oldest ('shield') -> ['freebie', new]; p3 got 1.
+        p1_bank = self.data_manager.get_item_bank("p1")
+        p2_bank = self.data_manager.get_item_bank("p2")
+        p3_bank = self.data_manager.get_item_bank("p3")
+        self.assertEqual(len(p1_bank), 2)
+        self.assertEqual(p1_bank[0], "boost")
+        self.assertEqual(len(p2_bank), 2)
+        self.assertEqual(p2_bank[0], "freebie")
+        self.assertEqual(len(p3_bank), 1)
+
+    async def test_rollback_on_db_failure(self):
+        pm = self.game.managers["powerup"]
+        with patch.object(
+            self.data_manager,
+            "log_powerup_usage",
+            side_effect=RuntimeError("db boom"),
+        ):
+            with self.assertRaises(RuntimeError):
+                pm.roll_powerups(scope="active_season", apply=True)
+
+        for pid in ("p1", "p2", "p3"):
+            self.assertEqual(self.data_manager.get_item_bank(pid), [])
+
+
 class TestAdminSetup(unittest.IsolatedAsyncioTestCase):
     async def test_setup(self):
         """Test that the setup function adds the cog."""

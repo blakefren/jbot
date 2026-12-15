@@ -923,3 +923,109 @@ class PowerUpManager(BaseManager):
             )
 
         return settlement
+
+    @serialize_game_action
+    def roll_powerups(
+        self,
+        scope: str = "active_season",
+        daily_question_id: int | None = None,
+        player_id: str | None = None,
+        force: bool = False,
+        apply: bool = False,
+        rng=None,
+    ) -> dict:
+        """Roll 1 Mystery Box for eligible players (or a single player_id).
+
+        By default skips players who already hold an item; pass force=True to
+        roll anyway (rotating full banks via the reducer).
+        """
+        all_players = self.player_manager.get_all_players()
+        if player_id is not None:
+            pid = str(player_id)
+            if pid not in all_players:
+                return {"status": "error", "message": f"Player {pid} not found."}
+            target_ids = {pid}
+        else:
+            valid_scopes = {"active_season", "today_participants", "all_players"}
+            if scope not in valid_scopes:
+                return {"status": "error", "message": f"Invalid scope: {scope}"}
+
+            if scope == "active_season":
+                season = self.data_manager.get_current_season()
+                if season is None:
+                    return {"status": "error", "message": "No active season found."}
+                season_scores = self.data_manager.get_season_scores(
+                    season.season_id, limit=10000
+                )
+                target_ids = {str(s.player_id) for s in season_scores}
+            elif scope == "today_participants":
+                if daily_question_id is None:
+                    return {"status": "error", "message": "No active daily question."}
+                target_ids = {
+                    str(pid)
+                    for pid, st in self.daily_state.items()
+                    if st.is_correct or st.is_resting or st.guesses_count > 0
+                }
+            else:
+                target_ids = {str(pid) for pid in all_players.keys()}
+
+        if not target_ids:
+            return {
+                "status": "ok",
+                "scope": scope,
+                "player_id": player_id,
+                "force": force,
+                "eligible": 0,
+                "granted": {},
+                "rotated_out": {},
+                "skipped": 0,
+                "applied": False,
+            }
+
+        banks = self.data_manager.get_all_item_banks()
+        scores = self._standings_scores(all_players)
+        already_granted = (
+            set() if force else {str(pid) for pid, bank in banks.items() if bank}
+        )
+        synthetic_state = {pid: DailyPlayerState(guesses_count=1) for pid in target_ids}
+
+        settlement = self.reducer.settle_mystery_boxes(
+            banks,
+            synthetic_state,
+            streak_resets=(),
+            standings_scores=scores,
+            already_granted=already_granted,
+            rng=rng,
+        )
+
+        if apply and settlement.granted_items:
+            audit_dq_id = (
+                self.data_manager.get_previous_daily_question_id(daily_question_id)
+                if daily_question_id is not None
+                else None
+            )
+            with self.data_manager.transaction():
+                for pid, new_bank in settlement.item_banks.items():
+                    if new_bank == banks.get(pid, []):
+                        continue
+                    self.player_manager.set_item_bank(pid, new_bank)
+                    if daily_question_id is not None:
+                        self.data_manager.update_daily_snapshot_item_bank(
+                            daily_question_id, pid, new_bank
+                        )
+                for pid, item in settlement.granted_items.items():
+                    self.data_manager.log_powerup_usage(
+                        pid, f"item_grant:{item}", None, audit_dq_id
+                    )
+
+        return {
+            "status": "ok",
+            "scope": scope,
+            "player_id": player_id,
+            "force": force,
+            "eligible": len(target_ids),
+            "granted": settlement.granted_items,
+            "rotated_out": settlement.rotated_out,
+            "skipped": len(target_ids) - len(settlement.granted_items),
+            "applied": apply,
+        }

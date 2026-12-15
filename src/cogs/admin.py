@@ -305,6 +305,76 @@ class Admin(commands.Cog):
             ephemeral=True,
         )
 
+    @admin.command(
+        name="roll_powerups",
+        description="Roll a Mystery Box for eligible players (or a specific member).",
+    )
+    @discord.app_commands.choices(
+        scope=[
+            discord.app_commands.Choice(name="active_season", value="active_season"),
+            discord.app_commands.Choice(
+                name="today_participants", value="today_participants"
+            ),
+            discord.app_commands.Choice(name="all_players", value="all_players"),
+        ]
+    )
+    async def roll_powerups(
+        self,
+        ctx: commands.Context,
+        scope: str = "active_season",
+        member: discord.Member = None,
+        force: bool = False,
+        apply: bool = False,
+    ):
+        """(admin) Roll Mystery Boxes for eligible players or a single member."""
+        await ctx.defer(ephemeral=True)
+
+        game = self.bot.game
+        powerup_manager = game.managers.get("powerup")
+        if not powerup_manager:
+            await ctx.send("Power-ups are not available.", ephemeral=True)
+            return
+
+        active_dq_id = game.daily_question_id if game.daily_q else None
+        result = powerup_manager.roll_powerups(
+            scope=scope,
+            daily_question_id=active_dq_id,
+            player_id=str(member.id) if member is not None else None,
+            force=force,
+            apply=apply,
+        )
+        if result["status"] == "error":
+            await ctx.send(f"Error: {result['message']}", ephemeral=True)
+            return
+
+        granted = result["granted"]
+        counts: dict[str, int] = {}
+        for item in granted.values():
+            counts[item] = counts.get(item, 0) + 1
+        dist = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "none"
+
+        header = (
+            "✅ **Mystery Boxes rolled & saved**"
+            if apply
+            else "🔍 **Dry run (pass `apply:True` to commit)**"
+        )
+        target_line = (
+            f"Target: {member.display_name} (`{member.id}`)"
+            if member is not None
+            else f"Scope: `{result['scope']}`"
+        )
+        if force:
+            target_line += " (force: True)"
+        lines = [
+            header,
+            target_line,
+            f"Eligible: {result['eligible']} | Granted: {len(granted)} | Skipped (non-empty): {result['skipped']}",
+            f"Distribution: {dist}",
+        ]
+        if result["rotated_out"]:
+            lines.append(f"Rotated out (full bank): {len(result['rotated_out'])}")
+        await ctx.send("\n".join(lines), ephemeral=True)
+
 
 async def setup(bot):
     await bot.add_cog(Admin(bot))
