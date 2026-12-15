@@ -1407,8 +1407,8 @@ class TestPendingPowerupDataManager(unittest.TestCase):
             "grant_only", "item_grant:freebie", None, dq_id
         )
 
-        active = self.data_manager.get_recent_active_player_ids(days=14)
-        self.assertEqual(active, {"season_only", "attacker", "target"})
+        active = self.data_manager.get_recent_active_player_ids(days=3)
+        self.assertEqual(active, {"attacker", "target"})
 
     def test_update_daily_snapshot_item_bank(self):
         self.data_manager.create_player("p1", "Player1")

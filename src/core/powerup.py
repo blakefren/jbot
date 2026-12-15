@@ -650,7 +650,7 @@ class PowerUpManager(BaseManager):
             resolved_target_id, target_name = heist_target
         elif item == "pickpocket":
             all_players = self.player_manager.get_all_players()
-            active_ids = self.data_manager.get_recent_active_player_ids(days=14)
+            active_ids = self.data_manager.get_recent_active_player_ids(days=3)
             resolved_target_id = self.reducer.pick_pickpocket_target(
                 self.daily_state,
                 pid,

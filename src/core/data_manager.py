@@ -1183,18 +1183,9 @@ class DataManager:
         rows = self._db.execute_query(query, (daily_question_id,))
         return {row["user_id"] for row in rows}
 
-    def get_recent_active_player_ids(self, days: int = 14) -> set[str]:
-        """Returns IDs of players active in the current season or within `days` days."""
+    def get_recent_active_player_ids(self, days: int = 3) -> set[str]:
+        """Returns IDs of players with a guess or non-grant power-up within `days` days."""
         window = f"-{max(1, int(days))} days"
-        active_ids: set[str] = set()
-        current_season = self.get_current_season()
-        if current_season is not None:
-            season_rows = self._db.execute_query(
-                "SELECT player_id FROM season_scores WHERE season_id = ?",
-                (current_season.season_id,),
-            )
-            active_ids.update(row["player_id"] for row in season_rows or [])
-
         recent_rows = self._db.execute_query(
             """
             SELECT DISTINCT player_id AS pid
@@ -1208,8 +1199,7 @@ class DataManager:
             """,
             (window, window),
         )
-        active_ids.update(row["pid"] for row in recent_rows or [])
-        return active_ids
+        return {row["pid"] for row in recent_rows or []}
 
     def get_last_correct_guess_date(self, player_id: str) -> Optional[date]:
         """

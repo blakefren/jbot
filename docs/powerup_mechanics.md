@@ -233,7 +233,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 ### 🎲 Pickpocket (`pickpocket`)
 
-- **Targeting**: Random eligible player (non-self, not resting, not yet attacked today). The pool prefers players who acted today or were active in the last 14 days (`get_recent_active_player_ids(days=14)`), falling back to all eligible players.
+- **Targeting**: Random eligible player (non-self, not resting, not yet attacked today). The pool prefers players who acted today or were active in the last 3 days (`get_recent_active_player_ids(days=3)`), falling back to all eligible players.
 - **Effect**: `JBOT_PICKPOCKET_RATIO` (default `20%`) of the target's `ordinary_points`. Blocked by Shield and Superboost.
 
 ### 🥷 Steal (`steal`)
