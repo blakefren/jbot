@@ -338,8 +338,8 @@ class TestMysteryBoxSettlementAndRollbacks(unittest.TestCase):
         self.assertEqual(self.player_manager.get_player("1").score, p1_after_cw)
         self.assertEqual(self.player_manager.get_player("2").score, p2_after_cw)
         self.assertEqual(self.player_manager.get_player("3").answer_streak, 0)
-        # p3 had broken streak -> bank cleared (even though it held "heist")
-        self.assertEqual(self.player_manager.get_item_bank("3"), [])
+        # p3 had broken streak -> stale bank cleared in Step 1, then rolled 1 fresh item
+        self.assertEqual(len(self.player_manager.get_item_bank("3")), 1)
         # p1 solved -> received 1 Mystery Box item
         self.assertEqual(len(self.player_manager.get_item_bank("1")), 1)
 

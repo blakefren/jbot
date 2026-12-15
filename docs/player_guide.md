@@ -66,7 +66,7 @@ Answering correctly every day builds a streak. **Miss a day and your streak rese
 
 ## ❓ Power-ups (Mystery Boxes)
 
-Play today's question — answer it, guess wrong, or rest — and you earn **one ❓ Mystery Box** at the 8 PM PT answer reveal. It's free and private: nobody else sees what you got.
+Play today's question — answer it, guess wrong, rest, or use an item — and you earn **one ❓ Mystery Box** at the 8 PM PT answer reveal. It's free and private: nobody else sees what you got.
 
 What's inside depends on where you are in the standings. Leaders mostly get small perks and defense; players further back get the big comeback items.
 

@@ -605,7 +605,7 @@ class DailyGameReducer:
             for pid, st in daily_state.items()
             if str(pid) not in skip_ids
             and (eligible_universe is None or str(pid) in eligible_universe)
-            and (st.is_correct or st.is_resting or st.guesses_count > 0)
+            and self.has_acted_today(st)
         ]
 
         if self.item_bank_capacity <= 0:
@@ -675,6 +675,19 @@ class DailyGameReducer:
             first_index.setdefault(score, index)
         denom = len(scores) - 1
         return {str(pid): first_index[score] / denom for pid, score in scores.items()}
+
+    @staticmethod
+    def has_acted_today(state: DailyPlayerState) -> bool:
+        """Return whether the player solved, rested, guessed, or used an item today."""
+        return (
+            state.is_correct
+            or state.is_resting
+            or state.guesses_count > 0
+            or state.freebie_count > 0
+            or state.item_multiplier > 0
+            or state.shield_tier > 0
+            or bool(state.outgoing_targets)
+        )
 
     @staticmethod
     def _count_active_players(
@@ -760,15 +773,7 @@ class DailyGameReducer:
         if not eligible:
             return None
         acted_today = {
-            str(pid)
-            for pid, st in daily_state.items()
-            if st.is_correct
-            or st.is_resting
-            or st.guesses_count > 0
-            or st.freebie_count > 0
-            or st.item_multiplier > 0
-            or st.shield_tier > 0
-            or bool(st.outgoing_targets)
+            str(pid) for pid, st in daily_state.items() if self.has_acted_today(st)
         }
         active_set = (
             {str(pid) for pid in active_ids} if active_ids is not None else set()

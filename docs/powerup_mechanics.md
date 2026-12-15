@@ -150,7 +150,7 @@ Streaks are never spent. Items are free but scarce: one roll per participation d
 
 ### Who rolls
 
-Every player who participated today (`is_correct or is_resting or guesses_count > 0`) rolls exactly one Mystery Box at end-of-day settlement. Completely absent players do not roll. Rolls are private — nothing is announced in the channel.
+Every player who participated today (`DailyGameReducer.has_acted_today()`: solved, rested, guessed, or used an item) rolls exactly one Mystery Box at end-of-day settlement. Completely absent players do not roll. Rolls are private — nothing is announced in the channel.
 
 ### End-of-day settlement (`end_daily_game()`)
 

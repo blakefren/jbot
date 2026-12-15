@@ -529,6 +529,38 @@ class TestMysteryBoxReducer(unittest.TestCase):
         self.assertEqual(settlement2.granted_items, {})
         self.assertEqual(settlement2.item_banks["p5"], ["heist"])
 
+    def test_settle_mystery_boxes_includes_item_users_without_guess_or_rest(self):
+        cfg = make_config(item_weights_front="100,0,0,0,0,0,0")
+        reducer = DailyGameReducer(cfg)
+        standings = {
+            "freebie_user": 100,
+            "shield_user": 100,
+            "boost_user": 100,
+            "attacker": 100,
+            "target_only": 100,
+        }
+        daily_state = {
+            "freebie_user": DailyPlayerState(freebie_count=1),
+            "shield_user": DailyPlayerState(shield_tier=1),
+            "boost_user": DailyPlayerState(item_multiplier=0.25),
+            "attacker": DailyPlayerState(outgoing_targets=["target_only"]),
+            "target_only": DailyPlayerState(
+                incoming_attack_from="attacker", incoming_attack_type="steal"
+            ),
+        }
+
+        settlement = reducer.settle_mystery_boxes(
+            item_banks={},
+            daily_state=daily_state,
+            standings_scores=standings,
+        )
+
+        self.assertEqual(
+            set(settlement.granted_items.keys()),
+            {"freebie_user", "shield_user", "boost_user", "attacker"},
+        )
+        self.assertNotIn("target_only", settlement.granted_items)
+
 
 if __name__ == "__main__":
     unittest.main()

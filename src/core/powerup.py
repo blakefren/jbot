@@ -966,7 +966,7 @@ class PowerUpManager(BaseManager):
                 target_ids = {
                     str(pid)
                     for pid, st in self.daily_state.items()
-                    if st.is_correct or st.is_resting or st.guesses_count > 0
+                    if self.reducer.has_acted_today(st)
                 }
             else:
                 target_ids = {str(pid) for pid in all_players.keys()}
