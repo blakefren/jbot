@@ -46,59 +46,57 @@ class TestMysteryBoxReducer(unittest.TestCase):
 
     # --- Freebie ---
 
-    def test_freebie_bundled_on_solve_and_silent_eod_for_late_use(self):
-        # Early + Early -> bundled on Solve (+20)
-        st = self._powerup({}, "p1", "freebie").daily_state
-        st = self._powerup(st, "p1", "freebie").daily_state
-        res = self._solve(st, "p1", ordinary_points=100)
-        self.assertEqual(res.transition.freebie_bonus, 20)
+    def test_freebie_credits_immediately_without_double_pay(self):
+        # Early + Early -> each pays +10 immediately; Solve does not double-pay
+        r1 = self._powerup({}, "p1", "freebie")
+        self.assertEqual(r1.transition.self_score_delta, 10)
+        r2 = self._powerup(r1.daily_state, "p1", "freebie")
+        self.assertEqual(r2.transition.self_score_delta, 10)
+        self.assertEqual(r2.daily_state["p1"].score_earned, 20)
+        self.assertEqual(r2.daily_state["p1"].bonuses["freebie"], 20)
+
+        res = self._solve(r2.daily_state, "p1", ordinary_points=100)
+        self.assertEqual(res.transition.freebie_bonus, 0)
         self.assertEqual(res.daily_state["p1"].score_earned, 120)
         self.assertEqual(res.daily_state["p1"].ordinary_points, 100)
         self.assertEqual(res.daily_state["p1"].bonuses["freebie"], 20)
 
-        # Early + Solve (+10) + Late Freebie (+0 at click, +10 silently at EoD)
+        # Early + Solve + Late Freebie -> +10 immediately on each Freebie, +0 at EoD
         st2 = self._powerup({}, "p1", "freebie").daily_state
         st2 = self._solve(st2, "p1", ordinary_points=100).daily_state
         res2 = self._powerup(st2, "p1", "freebie")
-        self.assertEqual(res2.transition.self_score_delta, 0)
-        self.assertEqual(res2.daily_state["p1"].score_earned, 110)
+        self.assertEqual(res2.transition.self_score_delta, 10)
+        self.assertEqual(res2.daily_state["p1"].score_earned, 120)
         eod2 = self.reducer.reduce_end_of_day(
             res2.daily_state,
             {"p1": Player(id="p1", name="P1")},
             apply_crowd_wisdom=False,
         )
-        self.assertEqual(eod2.transition.freebie_bonuses, {"p1": 10})
+        self.assertEqual(eod2.transition.freebie_bonuses, {})
         self.assertEqual(eod2.daily_state["p1"].score_earned, 120)
         self.assertEqual(eod2.daily_state["p1"].bonuses["freebie"], 20)
-        # Idempotent when already_awarded_freebie includes p1
-        eod2_repeat = self.reducer.reduce_end_of_day(
-            res2.daily_state,
-            {"p1": Player(id="p1", name="P1")},
-            apply_crowd_wisdom=False,
-            already_awarded_freebie={"p1"},
-        )
-        self.assertEqual(eod2_repeat.transition.freebie_bonuses, {})
 
-        # Late + Late -> +0 at click, +20 silently at EoD
+        # Late + Late -> +10 at each click, +0 at EoD
         st3 = self._solve({}, "p1", ordinary_points=100).daily_state
         res3a = self._powerup(st3, "p1", "freebie")
         res3b = self._powerup(res3a.daily_state, "p1", "freebie")
-        self.assertEqual(res3a.transition.self_score_delta, 0)
-        self.assertEqual(res3b.transition.self_score_delta, 0)
+        self.assertEqual(res3a.transition.self_score_delta, 10)
+        self.assertEqual(res3b.transition.self_score_delta, 10)
         eod3 = self.reducer.reduce_end_of_day(
             res3b.daily_state,
             {"p1": Player(id="p1", name="P1")},
             apply_crowd_wisdom=False,
         )
-        self.assertEqual(eod3.transition.freebie_bonuses, {"p1": 20})
+        self.assertEqual(eod3.transition.freebie_bonuses, {})
         self.assertEqual(eod3.daily_state["p1"].score_earned, 120)
 
     def test_freebie_unconditional_on_rest_miss_and_answer_correction(self):
-        # Freebie -> Rest bundles +10 into Rest transition
-        st = self._powerup({}, "p1", "freebie").daily_state
-        res_rest = self._powerup(st, "p1", "rest")
+        # Freebie -> Rest: Freebie already paid +10; Rest does not double-pay
+        r_freebie = self._powerup({}, "p1", "freebie")
+        self.assertEqual(r_freebie.transition.self_score_delta, 10)
+        res_rest = self._powerup(r_freebie.daily_state, "p1", "rest")
         self.assertIsNone(res_rest.transition.rejection_reason)
-        self.assertEqual(res_rest.transition.self_score_delta, 10)
+        self.assertEqual(res_rest.transition.self_score_delta, 0)
         self.assertEqual(res_rest.daily_state["p1"].score_earned, 10)
         self.assertEqual(res_rest.daily_state["p1"].bonuses["freebie"], 10)
 
@@ -115,27 +113,27 @@ class TestMysteryBoxReducer(unittest.TestCase):
         self.assertEqual(woken.daily_state["p1"].score_earned, 110)
         self.assertEqual(woken.daily_state["p1"].bonuses["freebie"], 10)
 
-        # Rest -> Freebie is allowed unconditionally and settles silently at EoD
+        # Rest -> Freebie is allowed unconditionally and pays +10 immediately
         st_rest = self._powerup({}, "p2", "rest").daily_state
         after_rest = self._powerup(st_rest, "p2", "freebie")
         self.assertIsNone(after_rest.transition.rejection_reason)
-        self.assertEqual(after_rest.transition.self_score_delta, 0)
+        self.assertEqual(after_rest.transition.self_score_delta, 10)
         eod_rest = self.reducer.reduce_end_of_day(
             after_rest.daily_state,
             {"p2": Player(id="p2", name="P2")},
             apply_crowd_wisdom=False,
         )
-        self.assertEqual(eod_rest.transition.freebie_bonuses, {"p2": 10})
+        self.assertEqual(eod_rest.transition.freebie_bonuses, {})
         self.assertEqual(eod_rest.daily_state["p2"].score_earned, 10)
 
-        # Freebie -> Miss settles silently at EoD
+        # Freebie -> Miss: already paid +10 immediately, +0 at EoD
         st_miss = self._powerup({}, "p3", "freebie").daily_state
         eod_miss = self.reducer.reduce_end_of_day(
             st_miss,
             {"p3": Player(id="p3", name="P3")},
             apply_crowd_wisdom=False,
         )
-        self.assertEqual(eod_miss.transition.freebie_bonuses, {"p3": 10})
+        self.assertEqual(eod_miss.transition.freebie_bonuses, {})
         self.assertEqual(eod_miss.daily_state["p3"].score_earned, 10)
 
     # --- Boost & Superboost ---

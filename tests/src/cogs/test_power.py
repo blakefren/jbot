@@ -137,11 +137,16 @@ class TestPowerCog(unittest.IsolatedAsyncioTestCase):
         self.assertIn("<@123>'s **Steal** landed on <@456>!", message.args[0])
         self.assertNotIn("ephemeral", message.kwargs)
 
-        # Text commands announce in the channel instead.
+        # Text commands announce public items in the channel and DM private ones.
         self.ctx.interaction = None
-        self.player_manager.set_item_bank("123", ["freebie"])
+        self.player_manager.set_item_bank("123", ["freebie", "boost"])
         await self.cog.use.callback(self.cog, self.ctx)
-        self.assertIn("**Freebie** activated!", self.ctx.author.send.await_args.args[0])
+        self.assertIn(
+            "<@123> popped **Freebie**! (+10 pts)",
+            self.ctx.channel.send.await_args.args[0],
+        )
+        await self.cog.use.callback(self.cog, self.ctx)
+        self.assertIn("**Boost** activated!", self.ctx.author.send.await_args.args[0])
 
     async def test_use_errors_are_private(self):
         self.player_manager.set_item_bank("123", ["steal"])

@@ -405,13 +405,13 @@ class TestMysteryBoxSettlementAndRollbacks(unittest.TestCase):
         p2_before = self.player_manager.get_player("2").score
         original_log = self.data_manager.log_powerup_usage
 
-        def fail_on_freebie_log(user_id, powerup_type, *args, **kwargs):
+        def fail_on_shield_log(user_id, powerup_type, *args, **kwargs):
             original_log(user_id, powerup_type, *args, **kwargs)
-            if powerup_type == "freebie_bonus":
+            if powerup_type == "shield_bonus":
                 raise sqlite3.OperationalError("injected eod bonus failure")
 
         with patch.object(
-            self.data_manager, "log_powerup_usage", side_effect=fail_on_freebie_log
+            self.data_manager, "log_powerup_usage", side_effect=fail_on_shield_log
         ):
             with self.assertRaisesRegex(
                 sqlite3.OperationalError, "injected eod bonus failure"
@@ -421,12 +421,8 @@ class TestMysteryBoxSettlementAndRollbacks(unittest.TestCase):
         self.assertEqual(self.player_manager.get_player("1").score, p1_before)
         self.assertEqual(self.player_manager.get_player("2").score, p2_before)
         self.assertNotIn("shield", self.powerups.daily_state["1"].bonuses)
-        self.assertNotIn("freebie", self.powerups.daily_state["2"].bonuses)
         self.assertEqual(
             self.data_manager.get_shield_bonus_awarded_user_ids(self.qid), set()
-        )
-        self.assertEqual(
-            self.data_manager.get_freebie_bonus_awarded_user_ids(self.qid), set()
         )
 
     def test_end_daily_game_failure_rolls_back_streaks_and_mystery_box_banks(self):

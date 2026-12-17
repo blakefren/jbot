@@ -211,14 +211,15 @@ class TestPowerUpManager(unittest.TestCase):
         # In season standings, p3 (900) > p2 (400) > p1 (0)
         self.assertEqual(self.pm.resolve_heist_target("p1"), ("p3", "Carol"))
 
-    def test_freebie_bundled_on_solve_and_rest_and_fifo_promotion(self):
+    def test_freebie_pays_immediately_and_fifo_promotion(self):
         self.stack.player_manager.set_item_bank("p1", ["freebie", "boost"])
         outcome = self.pm.use_active_item("p1", self.qid)
         self.assertIsInstance(outcome, PowerUpOutcome)
-        self.assertFalse(outcome.public)
+        self.assertTrue(outcome.public)
+        self.assertIn("<@p1> popped **Freebie**! (+10 pts)", outcome)
         self.assertEqual(self.pm.get_player_bank("p1"), ["boost"])
-        # Not credited yet until solve/rest/EoD
-        self.assertEqual(self.stack.players["p1"].score, 500)
+        # Credited immediately on use
+        self.assertEqual(self.stack.players["p1"].score, 510)
 
         # Pop Slot 1 again (now boost) before solving
         boost_out = self.pm.use_active_item("p1", self.qid)
@@ -226,18 +227,20 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertEqual(self.pm.get_player_bank("p1"), [])
 
         ctx, msgs = self._solve("p1", points=100)
-        # 100 ordinary + 10 freebie + 25 boost = 135
-        self.assertEqual(ctx.points_earned, 135)
+        # 100 ordinary + 25 boost = 125 on solve; +10 freebie already paid = 635 total
+        self.assertEqual(ctx.points_earned, 125)
         self.assertEqual(self.stack.players["p1"].score, 635)
-        self.assertTrue(any("Freebie" in m for m in msgs))
+        self.assertFalse(any("Freebie" in m for m in msgs))
         self.assertTrue(any("Item Boost" in m for m in msgs))
 
-    def test_freebie_bundled_into_rest_message(self):
+    def test_freebie_then_rest_does_not_double_pay(self):
         self.stack.player_manager.set_item_bank("p2", ["freebie"])
-        self.pm.use_active_item("p2", self.qid)
+        freebie_out = self.pm.use_active_item("p2", self.qid)
+        self.assertTrue(freebie_out.public)
+        self.assertEqual(self.stack.players["p2"].score, 310)
         outcome = self.pm.rest("p2", self.qid, "4")
         self.assertIsInstance(outcome, RestOutcome)
-        self.assertIn("+10 Freebie", outcome.public_message)
+        self.assertNotIn("Freebie", outcome.public_message)
         self.assertEqual(self.stack.players["p2"].score, 310)
 
     def test_discard_active_item_and_errors(self):

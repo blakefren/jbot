@@ -200,9 +200,8 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 2. The **pending rest multiplier** is incremented by a rank-scaled amount: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in `(rank - 1) / (players - 1)`. Equal values disable scaling. Rank is sampled at rest time from season scores (seasons enabled with an active season) or all-time scores; ties share the better rank. Multiple rests stack additively.
 3. On the player's next correct answer, the rest bonus is `round(ordinary_points × pending_multiplier)`; the multiplier then resets to 0.0. The rest bonus is never stolen.
 4. Any **pending incoming attack** whiffs, with a public `💨` announcement. The attacker's item stays spent.
-5. Any pending Freebie points are credited and bundled into the public rest message.
+5. Resting counts as participation: the player rolls a Mystery Box at end of day.
 6. A private message reveals today's answer to the resting player.
-7. Resting counts as participation: the player rolls a Mystery Box at end of day.
 
 ### Expected Behavior
 
@@ -210,8 +209,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 |---|---|
 | Rest with no incoming attacks | Streak frozen, multiplier incremented by rank, answer revealed privately |
 | Rest with a pending attack | Attack whiffs publicly (`💨`); attacker's item stays spent |
-| Freebie used, then rest | `+10` bundled into the public rest message |
-| Rest, then Freebie | Allowed; credited silently at end of day |
+| Freebie + Rest (either order) | `+10` credited & announced immediately on Freebie use; Rest freezes streak |
 | Rest, then Shield / Boost / Superboost | Blocked — `RESTING_ITEM_MESSAGE` |
 | Rest, then attack someone | Allowed — resting doesn't stop you attacking |
 | Rest after answering / rest twice | Blocked |
@@ -223,7 +221,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 ### 🪙 Freebie (`freebie`)
 
 - **Usable**: Any time a question is live, including while resting or after solving.
-- **Effect**: `+JBOT_FREEBIE_BONUS` (default `10`) per Freebie, steal-immune. Credited in the solve announcement (early), the rest announcement (if resting later), or silently at end of day (late, after resting, or if the player never solves) via a `freebie_bonus` marker.
+- **Effect**: `+JBOT_FREEBIE_BONUS` (default `10`) per Freebie, steal-immune. Credited and announced publicly immediately on use.
 
 ### 🛡️ Shield (`shield`)
 
@@ -272,9 +270,9 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 | Action | Channel message |
 |---|---|
 | Mystery Box drop, Discard | None (private only) |
-| Shield, early Freebie/Boost/Superboost | Private confirmation; early self-buff points appear in the public solve (or rest) message |
+| Freebie | Public immediately (`🪙 <@player> popped **Freebie**! (+10 pts)`) |
+| Shield, early Boost / Superboost | Private confirmation; early Boost/Superboost points appear in the public solve message |
 | Late Boost / Superboost | Public one-line score update |
-| Late Freebie | Private; credited silently at end of day |
 | Forward attack | Private confirmation; public when the target solves (or rests → whiff) |
 | Retroactive attack | Public immediately (landed, deflected, pierced, or nothing to steal) |
 | Rest | Public rest message (with any Freebie and whiff lines) + private answer reveal |
@@ -291,7 +289,7 @@ The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. Public o
 | A steals from B, then B steals from A | Allowed — retaliation is permitted |
 | #1 already attacked today, then someone fires Heist | Heist locks onto #2 (highest-ranked untargeted, non-resting player) |
 | Boost + Boost | Allowed — additive `+50%` of `ordinary_points` in any early/late order |
-| Freebie early, then rest (or miss) | `+10` bundled into the rest announcement (or credited at end of day) |
+| Freebie + Rest / Miss | `+10` already credited & announced when Freebie was used |
 | Shield, then Superboost | Allowed — upgrades to tier 2; no `+10` Shield payout |
 | Shield or Superboost active, then Shield | Blocked — `ALREADY_PROTECTED_MESSAGE` |
 | Shield, then hit by Pickpocket/Steal | Deflected (`0` stolen); no Shield payout |

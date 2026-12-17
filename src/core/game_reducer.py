@@ -365,7 +365,11 @@ class DailyGameReducer:
         if ptype == "freebie":
             state = self._get_state(draft, user_id)
             state.freebie_count += 1
-            return ReducerResult(draft.states, PowerUpTransition())
+            freebie_delta = self._credit_pending_freebies(state)
+            return ReducerResult(
+                draft.states,
+                PowerUpTransition(self_score_delta=freebie_delta),
+            )
 
         if ptype == "shield":
             state = self._get_state(draft, user_id)

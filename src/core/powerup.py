@@ -147,10 +147,7 @@ class PowerUpManager(BaseManager):
             return f"{value * 100:g}%"
 
         descriptions = {
-            "freebie": (
-                f"+{reducer.freebie_bonus} pts today — added when you solve or "
-                "rest (or at the answer reveal)."
-            ),
+            "freebie": f"+{reducer.freebie_bonus} pts immediately (non-stealable).",
             "shield": (
                 f"Blocks Pickpocket & Steal today ({self.emoji_heist} Heist "
                 f"pierces it). Solve unattacked for "
@@ -702,10 +699,9 @@ class PowerUpManager(BaseManager):
 
         if item == "freebie":
             return PowerUpOutcome(
-                f"{emoji} **{label}** activated! You'll receive "
-                f"+{self.reducer.freebie_bonus} pts when you solve/rest today "
-                f"(or silently at end of day).",
-                public=False,
+                f"{emoji} <@{player_id}> popped **{label}**! "
+                f"(+{transition.self_score_delta} pts)",
+                public=True,
             )
 
         if item == "shield":

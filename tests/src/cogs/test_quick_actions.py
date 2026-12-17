@@ -393,25 +393,39 @@ class TestPowerUpHub(QuickActionTestCase):
         )
 
     async def test_private_self_buff_confirms_then_refreshes_with_slot_two(self):
-        self.player_manager.set_item_bank("1", ["freebie", "shield"])
+        self.player_manager.set_item_bank("1", ["boost", "shield"])
         _, hub = await self._open_hub()
 
         use = await self._click(hub, "powerups:use")
         prompt, confirm = self._edited(use)
         self.assertIsInstance(confirm, ItemConfirmView)
-        self.assertIn("Use 🪙 **Freebie**?", prompt)
+        self.assertIn("Use 🚀 **Boost**?", prompt)
 
         done = await self._click(confirm, "powerups:confirm")
         content, refreshed = self._edited(done)
 
         self.assertEqual(self._bank("1"), ["shield"])
-        self.assertEqual(self._usages(), [("1", "freebie", None)])
-        self.assertIn("**Freebie** activated!", content)
+        self.assertEqual(self._usages(), [("1", "boost", None)])
+        self.assertIn("**Boost** activated!", content)
         self.assertIn("▶ **Active:** 🛡️ Shield", content)
         self.assertEqual(
             find_child(refreshed, "powerups:use").label, "⚡ Use 🛡️ Shield"
         )
         done.channel.send.assert_not_awaited()
+
+    async def test_freebie_posts_to_channel_and_awards_score_immediately(self):
+        self.player_manager.set_item_bank("1", ["freebie", "shield"])
+        score_before = self.player_manager.get_player("1").score
+
+        confirm = ItemConfirmView(self.bot, "1", "freebie")
+        done = await self._click(confirm, "powerups:confirm")
+
+        content, _ = self._edited(done)
+        self.assertIn("Posted to the channel", content)
+        self.assertIn("▶ **Active:** 🛡️ Shield", content)
+        public = done.channel.send.call_args.args[0]
+        self.assertIn("<@1> popped **Freebie**! (+10 pts)", public)
+        self.assertEqual(self.player_manager.get_player("1").score, score_before + 10)
 
     async def test_public_outcome_posts_to_channel(self):
         self.game.handle_guess(1, "Alice", "4")
