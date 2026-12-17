@@ -1031,3 +1031,43 @@ class PowerUpManager(BaseManager):
             "skipped": len(target_ids) - len(settlement.granted_items),
             "applied": apply,
         }
+
+
+def format_roll_powerups_result(
+    result: dict,
+    *,
+    apply: bool,
+    target_label: str | None = None,
+    dry_run_hint: str = "pass `apply:True` to commit",
+) -> str:
+    """Format the summary of a ``PowerUpManager.roll_powerups`` call."""
+    if result.get("status") == "error":
+        return f"Error: {result['message']}"
+
+    granted = result["granted"]
+    counts: dict[str, int] = {}
+    for item in granted.values():
+        counts[item] = counts.get(item, 0) + 1
+    dist = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "none"
+
+    header = (
+        "✅ **Mystery Boxes rolled & saved**"
+        if apply
+        else f"🔍 **Dry run ({dry_run_hint})**"
+    )
+    target_line = (
+        f"Target: {target_label}"
+        if target_label is not None
+        else f"Scope: `{result['scope']}`"
+    )
+    if result.get("force"):
+        target_line += " (force: True)"
+    lines = [
+        header,
+        target_line,
+        f"Eligible: {result['eligible']} | Granted: {len(granted)} | Skipped (non-empty): {result['skipped']}",
+        f"Distribution: {dist}",
+    ]
+    if result["rotated_out"]:
+        lines.append(f"Rotated out (full bank): {len(result['rotated_out'])}")
+    return "\n".join(lines)

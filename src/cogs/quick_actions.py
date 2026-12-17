@@ -9,7 +9,7 @@ from src.core.guess_display import (
     is_answer_revealed,
     process_guess,
 )
-from src.core.powerup import DISCARD_EMOJI, PowerUpError
+from src.core.powerup import DISCARD_EMOJI, PowerUpError, format_roll_powerups_result
 
 # Private Power-ups menus are ephemeral and short-lived (not persistent views).
 POWERUP_MENU_TIMEOUT = 600
@@ -403,6 +403,164 @@ class RefundModal(discord.ui.Modal):
             await interaction.followup.send(f"❌ Error: {e}", ephemeral=True)
 
 
+class RollPowerUpsView(discord.ui.View):
+    """Sub-view for configuring, previewing, and applying Mystery Box rolls."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=POWERUP_MENU_TIMEOUT)
+        self.bot = bot
+        self.scope: str = "active_season"
+        self.force: bool = False
+        self.member = None
+        self._processing: bool = False
+        self._sync_controls()
+
+    def _sync_controls(self) -> None:
+        for opt in self.scope_select.options:
+            opt.default = opt.value == self.scope
+        self.force_button.label = f"Force: {'On' if self.force else 'Off'}"
+        self.force_button.style = (
+            discord.ButtonStyle.primary if self.force else discord.ButtonStyle.secondary
+        )
+
+    def _run(self, *, apply: bool) -> dict:
+        manager = _powerup_manager(self.bot)
+        if manager is None:
+            return {"status": "error", "message": "Power-ups are not available."}
+        return manager.roll_powerups(
+            scope=self.scope,
+            daily_question_id=_active_question_id(self.bot),
+            player_id=str(self.member.id) if self.member is not None else None,
+            force=self.force,
+            apply=apply,
+        )
+
+    def preview_text(self) -> str:
+        """Run a dry-run roll and return the formatted preview message."""
+        result = self._run(apply=False)
+        target_label = (
+            f"{self.member.display_name} (`{self.member.id}`)"
+            if self.member is not None
+            else None
+        )
+        return format_roll_powerups_result(
+            result,
+            apply=False,
+            target_label=target_label,
+            dry_run_hint="click **Apply** to commit",
+        )
+
+    @discord.ui.select(
+        cls=discord.ui.Select,
+        placeholder="Scope...",
+        options=[
+            discord.SelectOption(
+                label="Active Season", value="active_season", default=True
+            ),
+            discord.SelectOption(
+                label="Today's Participants", value="today_participants"
+            ),
+            discord.SelectOption(label="All Players", value="all_players"),
+        ],
+        row=0,
+        custom_id="admin:roll_powerups_scope",
+    )
+    async def scope_select(
+        self, interaction: discord.Interaction, select: discord.ui.Select
+    ):
+        """Update roll scope and refresh dry-run preview."""
+        if select.values:
+            self.scope = select.values[0]
+            self.member = None
+        self._sync_controls()
+        await interaction.response.edit_message(content=self.preview_text(), view=self)
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="Optional: target a single player...",
+        min_values=0,
+        max_values=1,
+        row=1,
+        custom_id="admin:roll_powerups_member",
+    )
+    async def member_select(
+        self, interaction: discord.Interaction, select: discord.ui.UserSelect
+    ):
+        """Target a specific player (or clear to use scope) and refresh preview."""
+        self.member = select.values[0] if select.values else None
+        await interaction.response.edit_message(content=self.preview_text(), view=self)
+
+    @discord.ui.button(
+        label="Force: Off",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+        custom_id="admin:roll_powerups_force",
+    )
+    async def force_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Toggle force rolling for players who already hold items."""
+        self.force = not self.force
+        self._sync_controls()
+        await interaction.response.edit_message(content=self.preview_text(), view=self)
+
+    @discord.ui.button(
+        label="Re-roll Preview",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+        custom_id="admin:roll_powerups_preview",
+    )
+    async def preview_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Refresh the dry-run preview."""
+        await interaction.response.edit_message(content=self.preview_text(), view=self)
+
+    @discord.ui.button(
+        label="Apply",
+        style=discord.ButtonStyle.success,
+        row=2,
+        custom_id="admin:roll_powerups_apply",
+    )
+    async def apply_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Roll and persist Mystery Boxes."""
+        if self._processing:
+            return
+        self._processing = True
+
+        result = self._run(apply=True)
+        if result.get("status") == "error":
+            self._processing = False
+            await interaction.response.edit_message(
+                content=f"❌ Error: {result['message']}", view=self
+            )
+            return
+
+        self.stop()
+        target_label = (
+            f"{self.member.display_name} (`{self.member.id}`)"
+            if self.member is not None
+            else None
+        )
+        msg = format_roll_powerups_result(result, apply=True, target_label=target_label)
+        await interaction.response.edit_message(content=msg, view=None)
+
+    @discord.ui.button(
+        label="Cancel",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+        custom_id="admin:roll_powerups_cancel",
+    )
+    async def cancel_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Close the roll power-ups menu."""
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled.", view=None)
+
+
 class AdminMenuView(discord.ui.View):
     """Sub-view for admin quick actions."""
 
@@ -459,6 +617,26 @@ class AdminMenuView(discord.ui.View):
         view = SkipConfirmationView(self.bot)
         await interaction.response.send_message(
             skip_description, view=view, ephemeral=True
+        )
+
+    @discord.ui.button(
+        label="Roll Power-ups",
+        style=discord.ButtonStyle.blurple,
+        custom_id="admin:roll_powerups",
+    )
+    async def admin_roll_powerups(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Open Mystery Box roll configuration and preview."""
+        if _powerup_manager(self.bot) is None:
+            await interaction.response.send_message(
+                "Power-ups are not available.", ephemeral=True
+            )
+            return
+
+        view = RollPowerUpsView(self.bot)
+        await interaction.response.send_message(
+            view.preview_text(), view=view, ephemeral=True
         )
 
 

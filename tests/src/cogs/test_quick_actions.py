@@ -15,6 +15,7 @@ from src.cogs.quick_actions import (
     RefundModal,
     RefundSelectView,
     RestConfirmationView,
+    RollPowerUpsView,
     SkipConfirmationView,
     StealTargetSelectView,
 )
@@ -831,6 +832,145 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
         self.assertIsInstance(
             interaction.followup.send_modal.call_args.args[0], RefundModal
         )
+
+    async def test_admin_menu_roll_powerups_opens_view_or_reports_unavailable(self):
+        today = self.data_manager.get_today()
+        season_id = self.data_manager.create_season(
+            "Test Season",
+            (today - timedelta(days=1)).isoformat(),
+            (today + timedelta(days=10)).isoformat(),
+        )
+        self.data_manager.initialize_player_season_score("111", season_id)
+
+        menu = AdminMenuView(self.bot)
+        button = find_child(menu, "admin:roll_powerups")
+
+        interaction = AsyncMock()
+        await button.callback(interaction)
+        interaction.response.send_message.assert_awaited_once()
+        self.assertIn("Dry run", interaction.response.send_message.call_args.args[0])
+        self.assertIsInstance(
+            interaction.response.send_message.call_args.kwargs["view"],
+            RollPowerUpsView,
+        )
+        self.assertTrue(interaction.response.send_message.call_args.kwargs["ephemeral"])
+
+        # Unavailable powerup manager
+        self.game.managers.pop("powerup")
+        no_pm_interaction = AsyncMock()
+        await button.callback(no_pm_interaction)
+        no_pm_interaction.response.send_message.assert_awaited_once_with(
+            "Power-ups are not available.", ephemeral=True
+        )
+
+    async def test_roll_powerups_view_scope_member_force_preview_and_apply(self):
+        # Set up an active season with Player1 (111) and Player2 (222); Sleepy (999) not in season.
+        today = self.data_manager.get_today()
+        season_id = self.data_manager.create_season(
+            "Test Season",
+            (today - timedelta(days=1)).isoformat(),
+            (today + timedelta(days=10)).isoformat(),
+        )
+        self.data_manager.initialize_player_season_score("111", season_id)
+        self.data_manager.initialize_player_season_score("222", season_id)
+        self.data_manager.set_item_bank("111", ["boost"])
+
+        view = RollPowerUpsView(self.bot)
+
+        # Default preview: active_season (111 skipped, 222 granted), nothing persisted.
+        initial = view.preview_text()
+        self.assertIn("Scope: `active_season`", initial)
+        self.assertIn("Eligible: 2 | Granted: 1 | Skipped (non-empty): 1", initial)
+        self.assertEqual(self.data_manager.get_item_bank("222"), [])
+
+        # Toggle Force On -> both 111 and 222 eligible & granted.
+        force_btn = find_child(view, "admin:roll_powerups_force")
+        force_interaction = AsyncMock()
+        await force_btn.callback(force_interaction)
+        self.assertTrue(view.force)
+        self.assertEqual(force_btn.label, "Force: On")
+        self.assertIn(
+            "(force: True)",
+            force_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+        self.assertIn(
+            "Eligible: 2 | Granted: 2 | Skipped (non-empty): 0",
+            force_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+
+        # Select specific member (999, Sleepy) -> targets Sleepy only.
+        member_select = find_child(view, "admin:roll_powerups_member")
+        member_select._values = [MagicMock(id="999", display_name="Sleepy")]
+        member_interaction = AsyncMock()
+        await member_select.callback(member_interaction)
+        self.assertIn(
+            "Target: Sleepy (`999`)",
+            member_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+
+        # Change scope to all_players -> clears member and shows all 3 players.
+        scope_select = find_child(view, "admin:roll_powerups_scope")
+        scope_select._values = ["all_players"]
+        scope_interaction = AsyncMock()
+        await scope_select.callback(scope_interaction)
+        self.assertIsNone(view.member)
+        self.assertEqual(view.scope, "all_players")
+        self.assertIn(
+            "Scope: `all_players`",
+            scope_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+        self.assertIn(
+            "Eligible: 3 | Granted: 3 | Skipped (non-empty): 0",
+            scope_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+
+        # Re-roll Preview button updates preview without persisting.
+        preview_btn = find_child(view, "admin:roll_powerups_preview")
+        preview_interaction = AsyncMock()
+        await preview_btn.callback(preview_interaction)
+        self.assertIn(
+            "Dry run",
+            preview_interaction.response.edit_message.call_args.kwargs["content"],
+        )
+        self.assertEqual(self.data_manager.get_item_bank("999"), [])
+
+        # Apply persists and removes the view; duplicate click is ignored.
+        apply_btn = find_child(view, "admin:roll_powerups_apply")
+        apply_interaction = AsyncMock()
+        await apply_btn.callback(apply_interaction)
+        self.assertTrue(view.is_finished())
+        apply_kwargs = apply_interaction.response.edit_message.call_args.kwargs
+        self.assertIn("Mystery Boxes rolled & saved", apply_kwargs["content"])
+        self.assertIsNone(apply_kwargs["view"])
+        self.assertEqual(len(self.data_manager.get_item_bank("111")), 2)
+        self.assertEqual(len(self.data_manager.get_item_bank("222")), 1)
+        self.assertEqual(len(self.data_manager.get_item_bank("999")), 1)
+
+        dup_interaction = AsyncMock()
+        await apply_btn.callback(dup_interaction)
+        dup_interaction.response.edit_message.assert_not_awaited()
+
+    async def test_roll_powerups_view_apply_error_and_cancel(self):
+        view = RollPowerUpsView(self.bot)
+        # Missing member on apply keeps view open and allows retry/cancel.
+        member_select = find_child(view, "admin:roll_powerups_member")
+        member_select._values = [MagicMock(id="missing", display_name="Ghost")]
+        await member_select.callback(AsyncMock())
+        apply_btn = find_child(view, "admin:roll_powerups_apply")
+        err_interaction = AsyncMock()
+        await apply_btn.callback(err_interaction)
+        err_kwargs = err_interaction.response.edit_message.call_args.kwargs
+        self.assertIn("Player missing not found", err_kwargs["content"])
+        self.assertIs(err_kwargs["view"], view)
+        self.assertFalse(view.is_finished())
+
+        cancel_btn = find_child(view, "admin:roll_powerups_cancel")
+        cancel_interaction = AsyncMock()
+        await cancel_btn.callback(cancel_interaction)
+        cancel_interaction.response.edit_message.assert_awaited_once_with(
+            content="Cancelled.", view=None
+        )
+        self.assertTrue(view.is_finished())
 
 
 class TestEveningActionView(QuickActionTestCase):

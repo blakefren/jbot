@@ -11,6 +11,7 @@ from src.core.guess_display import (
     format_answer_correction_preview,
     is_answer_revealed,
 )
+from src.core.powerup import format_roll_powerups_result
 
 
 class Admin(commands.Cog):
@@ -343,37 +344,13 @@ class Admin(commands.Cog):
             force=force,
             apply=apply,
         )
-        if result["status"] == "error":
-            await ctx.send(f"Error: {result['message']}", ephemeral=True)
-            return
-
-        granted = result["granted"]
-        counts: dict[str, int] = {}
-        for item in granted.values():
-            counts[item] = counts.get(item, 0) + 1
-        dist = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "none"
-
-        header = (
-            "✅ **Mystery Boxes rolled & saved**"
-            if apply
-            else "🔍 **Dry run (pass `apply:True` to commit)**"
+        target_label = (
+            f"{member.display_name} (`{member.id}`)" if member is not None else None
         )
-        target_line = (
-            f"Target: {member.display_name} (`{member.id}`)"
-            if member is not None
-            else f"Scope: `{result['scope']}`"
+        await ctx.send(
+            format_roll_powerups_result(result, apply=apply, target_label=target_label),
+            ephemeral=True,
         )
-        if force:
-            target_line += " (force: True)"
-        lines = [
-            header,
-            target_line,
-            f"Eligible: {result['eligible']} | Granted: {len(granted)} | Skipped (non-empty): {result['skipped']}",
-            f"Distribution: {dist}",
-        ]
-        if result["rotated_out"]:
-            lines.append(f"Rotated out (full bank): {len(result['rotated_out'])}")
-        await ctx.send("\n".join(lines), ephemeral=True)
 
 
 async def setup(bot):
