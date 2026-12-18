@@ -477,7 +477,14 @@ class TestPowerUpHub(QuickActionTestCase):
 
         content, _ = self._edited(interaction)
         self.assertIn("**Steal** set on Bob!", content)
+        self.assertIn("**Pending Today:**", content)
+        self.assertIn("🥷 **Steal** on **Bob**", content)
         self.assertEqual(self._usages(), [("1", "steal", "2")])
+
+        # Re-opening the menu still shows the pending delayed attack and target.
+        reopened_content, _ = await self._open_hub()
+        self.assertIn("**Pending Today:**", reopened_content)
+        self.assertIn("🥷 **Steal** on **Bob**", reopened_content)
 
         empty = StealTargetSelectView(self.bot, "1", [])
         self.assertTrue(find_child(empty, "powerups:steal_select").disabled)

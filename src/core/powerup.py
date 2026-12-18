@@ -180,6 +180,27 @@ class PowerUpManager(BaseManager):
         """Return the emoji-prefixed display name for a Mystery Box item."""
         return f"{self.item_emoji(item_type)} {self.item_label(item_type)}"
 
+    def get_pending_attacks(self, player_id: str) -> list[tuple[str, str, str]]:
+        """Return pending (item_type, target_id, target_name) tuples for today."""
+        pid = str(player_id)
+        player_state = self.daily_state.get(pid)
+        if not player_state or not player_state.outgoing_targets:
+            return []
+        pending: list[tuple[str, str, str]] = []
+        for target_id in player_state.outgoing_targets:
+            target_state = self.daily_state.get(target_id)
+            if (
+                target_state is None
+                or target_state.is_correct
+                or target_state.incoming_attack_from != pid
+                or not target_state.incoming_attack_type
+            ):
+                continue
+            target_player = self.player_manager.get_player(target_id)
+            target_name = target_player.name if target_player else target_id
+            pending.append((target_state.incoming_attack_type, target_id, target_name))
+        return pending
+
     def format_item_hub(self, player_id: str, question_active: bool) -> str:
         """Format the private FIFO bank HUD shown by the Power-ups menu."""
         bank = self.get_player_bank(str(player_id))
@@ -200,6 +221,19 @@ class PowerUpManager(BaseManager):
             slot = SLOT_NAMES[index] if index < len(SLOT_NAMES) else "**Queued:**"
             lines.append(f"{slot} {self.item_name(item)}")
             lines.append(f"-# {self.item_description(item)}")
+        pending_attacks = self.get_pending_attacks(player_id)
+        if pending_attacks:
+            lines.append("")
+            lines.append("**Pending Today:**")
+            for item_type, _target_id, target_name in pending_attacks:
+                pct = self._attack_pct_str(item_type)
+                lines.append(
+                    f"{self.item_emoji(item_type)} **{self.item_label(item_type)}** "
+                    f"on **{target_name}**"
+                )
+                lines.append(
+                    f"-# Steals {pct}% of their ordinary points if they solve today."
+                )
         if bank and not question_active:
             lines.append("")
             lines.append("_Items unlock when the next question posts._")

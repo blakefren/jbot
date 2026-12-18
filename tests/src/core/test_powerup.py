@@ -98,6 +98,35 @@ class TestPowerUpManager(unittest.TestCase):
             "the available leader", self.pm.format_item_confirmation("p3", "heist")
         )
 
+    def test_format_item_hub_shows_pending_delayed_attacks(self):
+        self.stack.player_manager.set_item_bank("p3", ["steal", "heist"])
+
+        # Steal on p2 (Bob) before Bob answers -> shown under Pending Today.
+        self.pm.use_active_item("p3", self.qid, target_id="p2")
+        hub = self.pm.format_item_hub("p3", question_active=True)
+        self.assertIn("**Pending Today:**", hub)
+        self.assertIn("🥷 **Steal** on **Bob**", hub)
+        self.assertIn("25% of their ordinary points if they solve today.", hub)
+
+        # Second delayed attack in the same day (Heist on p1 / Alice).
+        self.pm.use_active_item("p3", self.qid)
+        hub = self.pm.format_item_hub("p3", question_active=True)
+        self.assertIn("🥷 **Steal** on **Bob**", hub)
+        self.assertIn("👑 **Heist** on **Alice**", hub)
+        self.assertIn("30% of their ordinary points if they solve today.", hub)
+
+        # Once Bob solves, Steal resolves and leaves Pending Today; Heist remains.
+        self._solve("p2", points=100)
+        hub = self.pm.format_item_hub("p3", question_active=True)
+        self.assertNotIn("**Steal**", hub)
+        self.assertIn("👑 **Heist** on **Alice**", hub)
+
+        # Once Alice rests, Heist whiffs and Pending Today disappears.
+        self.pm.rest("p1", self.qid, "4")
+        hub = self.pm.format_item_hub("p3", question_active=True)
+        self.assertNotIn("**Pending Today:**", hub)
+        self.assertNotIn("**Heist**", hub)
+
     def test_expected_item_rejects_stale_slot(self):
         self.stack.player_manager.set_item_bank("p1", ["freebie", "boost"])
         with self.assertRaisesRegex(PowerUpError, "Slot 1 item changed"):
