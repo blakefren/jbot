@@ -224,19 +224,44 @@ class PowerUpManager(BaseManager):
             slot = SLOT_NAMES[index] if index < len(SLOT_NAMES) else "**Queued:**"
             lines.append(f"{slot} {self.item_name(item)}")
             lines.append(f"-# {self.item_description(item)}")
-        pending_attacks = self.get_pending_attacks(player_id)
-        if pending_attacks:
+        pending_lines: list[str] = []
+        player_state = self.daily_state.get(str(player_id))
+        if player_state is not None:
+            if player_state.shield_tier == 1:
+                pending_lines.append(f"{self.emoji_shield} **Shield** active")
+                pending_lines.append(
+                    f"-# Blocks Pickpocket & Steal today ({self.emoji_heist} Heist "
+                    f"pierces it). Solve unattacked for "
+                    f"+{self.reducer.shield_unattacked_bonus} pts."
+                )
+            elif player_state.shield_tier >= 2:
+                pending_lines.append(
+                    f"{self.emoji_superboost} **Superboost Protection** active"
+                )
+                pending_lines.append(
+                    f"-# Blocks every attack today (even {self.emoji_heist} Heist)."
+                )
+            if player_state.item_multiplier > 0 and not player_state.is_correct:
+                mult_pct = f"{player_state.item_multiplier * 100:g}"
+                pending_lines.append(
+                    f"{self.emoji_boost} **Item Boost** (+{mult_pct}%)"
+                )
+                pending_lines.append(
+                    f"-# Adds +{mult_pct}% to your daily points when you solve today."
+                )
+        for item_type, _target_id, target_name in self.get_pending_attacks(player_id):
+            pct = self._attack_pct_str(item_type)
+            pending_lines.append(
+                f"{self.item_emoji(item_type)} **{self.item_label(item_type)}** "
+                f"on **{target_name}**"
+            )
+            pending_lines.append(
+                f"-# Steals {pct}% of their daily points if they solve today."
+            )
+        if pending_lines:
             lines.append("")
             lines.append("**Pending Today:**")
-            for item_type, _target_id, target_name in pending_attacks:
-                pct = self._attack_pct_str(item_type)
-                lines.append(
-                    f"{self.item_emoji(item_type)} **{self.item_label(item_type)}** "
-                    f"on **{target_name}**"
-                )
-                lines.append(
-                    f"-# Steals {pct}% of their ordinary points if they solve today."
-                )
+            lines.extend(pending_lines)
         if bank and not question_active:
             lines.append("")
             lines.append("_Items unlock when the next question posts._")
@@ -763,7 +788,7 @@ class PowerUpManager(BaseManager):
                 else ""
             )
             return PowerUpOutcome(
-                f"{emoji} **{label}** activated! +{pct}% on your ordinary points "
+                f"{emoji} **{label}** activated! +{pct}% on your daily points "
                 f"when you solve today.{shield_note}",
                 public=False,
             )
@@ -799,7 +824,7 @@ class PowerUpManager(BaseManager):
 
         return PowerUpOutcome(
             f"{emoji} **{label}** set on {target_name}! You'll steal {pct}% of "
-            f"their ordinary points if they solve today.",
+            f"their daily points if they solve today.",
             public=False,
         )
 

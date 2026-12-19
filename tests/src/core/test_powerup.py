@@ -103,18 +103,19 @@ class TestPowerUpManager(unittest.TestCase):
         self.stack.player_manager.set_item_bank("p3", ["steal", "heist"])
 
         # Steal on p2 (Bob) before Bob answers -> shown under Pending Today.
-        self.pm.use_active_item("p3", self.qid, target_id="p2")
+        outcome = self.pm.use_active_item("p3", self.qid, target_id="p2")
+        self.assertIn("25% of their daily points if they solve today.", outcome)
         hub = self.pm.format_item_hub("p3", question_active=True)
         self.assertIn("**Pending Today:**", hub)
         self.assertIn("🥷 **Steal** on **Bob**", hub)
-        self.assertIn("25% of their ordinary points if they solve today.", hub)
+        self.assertIn("25% of their daily points if they solve today.", hub)
 
         # Second delayed attack in the same day (Heist on p1 / Alice).
         self.pm.use_active_item("p3", self.qid)
         hub = self.pm.format_item_hub("p3", question_active=True)
         self.assertIn("🥷 **Steal** on **Bob**", hub)
         self.assertIn("👑 **Heist** on **Alice**", hub)
-        self.assertIn("30% of their ordinary points if they solve today.", hub)
+        self.assertIn("30% of their daily points if they solve today.", hub)
 
         # Once Bob solves, Steal resolves and leaves Pending Today; Heist remains.
         self._solve("p2", points=100)
@@ -127,6 +128,37 @@ class TestPowerUpManager(unittest.TestCase):
         hub = self.pm.format_item_hub("p3", question_active=True)
         self.assertNotIn("**Pending Today:**", hub)
         self.assertNotIn("**Heist**", hub)
+
+    def test_format_item_hub_shows_active_shield_and_early_boost_effects(self):
+        # Active Shield (tier 1)
+        self.stack.player_manager.set_item_bank("p1", ["shield"])
+        self.pm.use_active_item("p1", self.qid)
+        hub1 = self.pm.format_item_hub("p1", question_active=True)
+        self.assertIn("**Pending Today:**", hub1)
+        self.assertIn("🛡️ **Shield** active", hub1)
+
+        # Early Boost -> shows multiplier before solve, disappears after solve
+        self.stack.player_manager.set_item_bank("p2", ["boost"])
+        boost_out = self.pm.use_active_item("p2", self.qid)
+        self.assertIn("+25% on your daily points", boost_out)
+        hub2 = self.pm.format_item_hub("p2", question_active=True)
+        self.assertIn("🚀 **Item Boost** (+25%)", hub2)
+        self.assertIn("daily points when you solve today", hub2)
+        self._solve("p2", points=100)
+        hub2_after = self.pm.format_item_hub("p2", question_active=True)
+        self.assertNotIn("**Pending Today:**", hub2_after)
+
+        # Early Superboost -> shows both protection (tier 2) and waiting multiplier;
+        # after solve, protection stays while waiting multiplier clears.
+        self.stack.player_manager.set_item_bank("p3", ["superboost"])
+        self.pm.use_active_item("p3", self.qid)
+        hub3 = self.pm.format_item_hub("p3", question_active=True)
+        self.assertIn("🌟 **Superboost Protection** active", hub3)
+        self.assertIn("🚀 **Item Boost** (+35%)", hub3)
+        self._solve("p3", points=100)
+        hub3_after = self.pm.format_item_hub("p3", question_active=True)
+        self.assertIn("🌟 **Superboost Protection** active", hub3_after)
+        self.assertNotIn("**Item Boost**", hub3_after)
 
     def test_expected_item_rejects_stale_slot(self):
         self.stack.player_manager.set_item_bank("p1", ["freebie", "boost"])
