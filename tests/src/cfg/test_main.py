@@ -8,6 +8,8 @@ from src.cfg.main import (
     MissingConfigurationError,
     ENV_PATH,
     ENV_TEMPLATE_PATH,
+    REQUIRED_PLACEHOLDER,
+    OPTIONAL_PLACEHOLDER,
 )
 
 
@@ -84,6 +86,7 @@ class TestConfigReader(unittest.TestCase):
             config_reader.get("JBOT_NON_EXISTENT_KEY", "default_val"), "default_val"
         )
 
+    @patch("src.cfg.main.ConfigReader.validate_config")
     @patch.dict(
         os.environ,
         {
@@ -95,7 +98,7 @@ class TestConfigReader(unittest.TestCase):
             "JBOT_MIXED_CASE": "True",
         },
     )
-    def test_get_bool_true(self):
+    def test_get_bool_true(self, mock_validate):
         """Test getting various 'true' boolean values."""
         config_reader = ConfigReader()
         self.assertTrue(config_reader.get_bool("JBOT_TRUE_VAL"))
@@ -105,29 +108,33 @@ class TestConfigReader(unittest.TestCase):
         self.assertTrue(config_reader.get_bool("JBOT_YES_VAL"))
         self.assertTrue(config_reader.get_bool("JBOT_MIXED_CASE"))
 
+    @patch("src.cfg.main.ConfigReader.validate_config")
     @patch.dict(
         os.environ,
         {"JBOT_FALSE_VAL": "false", "JBOT_OTHER_VAL": "any other value"},
     )
-    def test_get_bool_false(self):
+    def test_get_bool_false(self, mock_validate):
         """Test getting 'false' boolean values."""
         config_reader = ConfigReader()
         self.assertFalse(config_reader.get_bool("JBOT_FALSE_VAL"))
         self.assertFalse(config_reader.get_bool("JBOT_OTHER_VAL"))
 
-    def test_get_bool_non_existing(self):
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    def test_get_bool_non_existing(self, mock_validate):
         """Test getting a boolean for a non-existing key."""
         config_reader = ConfigReader()
         with self.assertRaises(MissingConfigurationError):
             config_reader.get_bool("JBOT_NON_EXISTENT_KEY")
 
+    @patch("src.cfg.main.ConfigReader.validate_config")
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test_api_key_12345"})
-    def test_get_gemini_api_key_success(self):
+    def test_get_gemini_api_key_success(self, mock_validate):
         """Test successfully retrieving the Gemini API key."""
         config_reader = ConfigReader()
         self.assertEqual(config_reader.get_gemini_api_key(), "test_api_key_12345")
 
-    def test_get_gemini_api_key_not_found(self):
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    def test_get_gemini_api_key_not_found(self, mock_validate):
         """Test that MissingConfigurationError is raised when GEMINI_API_KEY is not set."""
         config_reader = ConfigReader()
         # Ensure the key is not in the environment
@@ -135,6 +142,48 @@ class TestConfigReader(unittest.TestCase):
             with self.assertRaises(MissingConfigurationError) as context:
                 config_reader.get_gemini_api_key()
             self.assertIn("GEMINI_API_KEY", str(context.exception))
+
+    def test_validate_config_rejects_required_placeholder(self):
+        """Startup fails if a __REQUIRED__ template placeholder is not overridden."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template_file = os.path.join(tmpdir, ".env.template")
+            with open(template_file, "w", encoding="utf-8") as f:
+                f.write(
+                    f"JBOT_DISCORD_BOT_TOKEN={REQUIRED_PLACEHOLDER}\n"
+                    f"GEMINI_API_KEY={OPTIONAL_PLACEHOLDER}\n"
+                )
+            with (
+                patch("src.cfg.main.ENV_PATH", os.path.join(tmpdir, ".env")),
+                patch("src.cfg.main.ENV_TEMPLATE_PATH", template_file),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                with self.assertRaises(MissingConfigurationError) as ctx:
+                    ConfigReader()
+                self.assertIn("JBOT_DISCORD_BOT_TOKEN", str(ctx.exception))
+
+    def test_validate_config_warns_on_optional_placeholder_and_disables_gemini(self):
+        """An __OPTIONAL__ GEMINI_API_KEY warns without failing startup and disables Gemini."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template_file = os.path.join(tmpdir, ".env.template")
+            with open(template_file, "w", encoding="utf-8") as f:
+                f.write(
+                    f"JBOT_DISCORD_BOT_TOKEN={REQUIRED_PLACEHOLDER}\n"
+                    f"GEMINI_API_KEY={OPTIONAL_PLACEHOLDER}\n"
+                )
+            with (
+                patch("src.cfg.main.ENV_PATH", os.path.join(tmpdir, ".env")),
+                patch("src.cfg.main.ENV_TEMPLATE_PATH", template_file),
+                patch.dict(
+                    os.environ,
+                    {"JBOT_DISCORD_BOT_TOKEN": "real-discord-token"},
+                    clear=True,
+                ),
+                self.assertLogs(level="WARNING") as logs,
+            ):
+                reader = ConfigReader()
+                self.assertTrue(any("GEMINI_API_KEY" in m for m in logs.output))
+                with self.assertRaises(ValueError):
+                    reader.get_gemini_api_key()
 
     # NOTE: parse_question_sources tests have been moved to test_toml_config.py
     # The old JBOT_EXTRA_SOURCES parsing has been deprecated in favor of TOML configuration

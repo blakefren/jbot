@@ -9,6 +9,9 @@ ENV_PATH = os.path.join(BASE_DIR, ".env")
 ENV_TEMPLATE_PATH = os.path.join(BASE_DIR, ".env.template")
 SOURCES_TOML_PATH = os.path.join(BASE_DIR, "sources.toml")
 
+REQUIRED_PLACEHOLDER = "__REQUIRED__"
+OPTIONAL_PLACEHOLDER = "__OPTIONAL__"
+
 
 def load_config():
     """
@@ -55,6 +58,7 @@ class ConfigReader:
             return
 
         missing_keys = []
+        placeholder_keys = []
         with open(ENV_TEMPLATE_PATH, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -66,11 +70,29 @@ class ConfigReader:
                     key = line.split("=", 1)[0].strip()
                     if key not in os.environ:
                         missing_keys.append(key)
+                    else:
+                        val = os.environ.get(key, "").strip()
+                        if val == REQUIRED_PLACEHOLDER:
+                            placeholder_keys.append(key)
+                        elif val == OPTIONAL_PLACEHOLDER:
+                            logging.warning(
+                                f"Configuration key '{key}' is still set to template "
+                                f"placeholder '{OPTIONAL_PLACEHOLDER}'; feature will be disabled."
+                            )
 
-        if missing_keys:
+        if missing_keys or placeholder_keys:
+            problems = []
+            if missing_keys:
+                problems.append(
+                    f"Missing {len(missing_keys)} critical configuration keys: {', '.join(missing_keys)}"
+                )
+            if placeholder_keys:
+                problems.append(
+                    f"Unconfigured placeholder values for {len(placeholder_keys)} required keys: {', '.join(placeholder_keys)}"
+                )
             raise MissingConfigurationError(
-                f"Missing {len(missing_keys)} critical configuration keys: {', '.join(missing_keys)}\n"
-                f"Please update your .env file specific values match those in .env.template."
+                "\n".join(problems)
+                + "\nPlease set real values in your .env file or environment variables."
             )
 
     def get(self, key: str, default=None):
@@ -120,7 +142,7 @@ class ConfigReader:
             str: The Gemini API key.
         """
         key = self.get("GEMINI_API_KEY")
-        if not key:
+        if not key or key.strip() == OPTIONAL_PLACEHOLDER:
             raise ValueError("GEMINI_API_KEY not found in environment variables.")
         return key
 

@@ -51,6 +51,8 @@ class MockQuestion:
         self.clue_value = clue_value
 
 
+# Offline simulation does not connect to Discord; satisfy required-secret check in CI.
+os.environ.setdefault("JBOT_DISCORD_BOT_TOKEN", "simulation")
 config = ConfigReader()
 REDUCER = DailyGameReducer(config)
 SCORER = ScoreCalculator(config)
