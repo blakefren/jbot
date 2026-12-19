@@ -469,7 +469,6 @@ class TestPowerUpManager(unittest.TestCase):
         result = pm.roll_powerups(
             scope="active_season",
             daily_question_id=self.qid,
-            apply=True,
             rng=random.Random(1),
         )
         # p2 excluded from active_season and its stuck Heist cleared; p3 rolls Heist.

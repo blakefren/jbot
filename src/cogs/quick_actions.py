@@ -423,31 +423,41 @@ class RollPowerUpsView(discord.ui.View):
             discord.ButtonStyle.primary if self.force else discord.ButtonStyle.secondary
         )
 
-    def _run(self, *, apply: bool) -> dict:
-        manager = _powerup_manager(self.bot)
-        if manager is None:
-            return {"status": "error", "message": "Power-ups are not available."}
-        return manager.roll_powerups(
-            scope=self.scope,
-            daily_question_id=_active_question_id(self.bot),
-            player_id=str(self.member.id) if self.member is not None else None,
-            force=self.force,
-            apply=apply,
-        )
-
-    def preview_text(self) -> str:
-        """Run a dry-run roll and return the formatted preview message."""
-        result = self._run(apply=False)
-        target_label = (
+    def _target_label(self) -> str | None:
+        return (
             f"{self.member.display_name} (`{self.member.id}`)"
             if self.member is not None
             else None
         )
-        return format_roll_powerups_result(
-            result,
-            apply=False,
-            target_label=target_label,
-            dry_run_hint="click **Apply** to commit",
+
+    def confirmation_text(self) -> str:
+        """Return confirmation copy with scope and eligible counts (no items rolled)."""
+        manager = _powerup_manager(self.bot)
+        if manager is None:
+            return "Error: Power-ups are not available."
+        summary = manager.preview_roll_powerups(
+            scope=self.scope,
+            daily_question_id=_active_question_id(self.bot),
+            player_id=str(self.member.id) if self.member is not None else None,
+            force=self.force,
+        )
+        if summary.get("status") == "error":
+            return f"Error: {summary['message']}"
+        target_label = self._target_label()
+        target_line = (
+            f"Target: {target_label}"
+            if target_label is not None
+            else f"Scope: `{summary['scope']}`"
+        )
+        if summary.get("force"):
+            target_line += " (force: True)"
+        return "\n".join(
+            [
+                "🎲 **Roll Mystery Boxes**",
+                target_line,
+                f"Eligible: {summary['eligible']} | Will grant: {summary['will_grant']} | Skipped (non-empty): {summary['skipped']}",
+                "Click **Roll & Save** to commit.",
+            ]
         )
 
     @discord.ui.select(
@@ -468,12 +478,14 @@ class RollPowerUpsView(discord.ui.View):
     async def scope_select(
         self, interaction: discord.Interaction, select: discord.ui.Select
     ):
-        """Update roll scope and refresh dry-run preview."""
+        """Update roll scope and refresh confirmation counts."""
         if select.values:
             self.scope = select.values[0]
             self.member = None
         self._sync_controls()
-        await interaction.response.edit_message(content=self.preview_text(), view=self)
+        await interaction.response.edit_message(
+            content=self.confirmation_text(), view=self
+        )
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,
@@ -486,9 +498,11 @@ class RollPowerUpsView(discord.ui.View):
     async def member_select(
         self, interaction: discord.Interaction, select: discord.ui.UserSelect
     ):
-        """Target a specific player (or clear to use scope) and refresh preview."""
+        """Target a specific player (or clear to use scope) and refresh confirmation."""
         self.member = select.values[0] if select.values else None
-        await interaction.response.edit_message(content=self.preview_text(), view=self)
+        await interaction.response.edit_message(
+            content=self.confirmation_text(), view=self
+        )
 
     @discord.ui.button(
         label="Force: Off",
@@ -502,22 +516,12 @@ class RollPowerUpsView(discord.ui.View):
         """Toggle force rolling for players who already hold items."""
         self.force = not self.force
         self._sync_controls()
-        await interaction.response.edit_message(content=self.preview_text(), view=self)
+        await interaction.response.edit_message(
+            content=self.confirmation_text(), view=self
+        )
 
     @discord.ui.button(
-        label="Re-roll Preview",
-        style=discord.ButtonStyle.secondary,
-        row=2,
-        custom_id="admin:roll_powerups_preview",
-    )
-    async def preview_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        """Refresh the dry-run preview."""
-        await interaction.response.edit_message(content=self.preview_text(), view=self)
-
-    @discord.ui.button(
-        label="Apply",
+        label="Roll & Save",
         style=discord.ButtonStyle.success,
         row=2,
         custom_id="admin:roll_powerups_apply",
@@ -525,12 +529,21 @@ class RollPowerUpsView(discord.ui.View):
     async def apply_button(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ):
-        """Roll and persist Mystery Boxes."""
+        """Roll and persist Mystery Boxes in one step."""
         if self._processing:
             return
         self._processing = True
 
-        result = self._run(apply=True)
+        manager = _powerup_manager(self.bot)
+        if manager is None:
+            result = {"status": "error", "message": "Power-ups are not available."}
+        else:
+            result = manager.roll_powerups(
+                scope=self.scope,
+                daily_question_id=_active_question_id(self.bot),
+                player_id=str(self.member.id) if self.member is not None else None,
+                force=self.force,
+            )
         if result.get("status") == "error":
             self._processing = False
             await interaction.response.edit_message(
@@ -539,12 +552,7 @@ class RollPowerUpsView(discord.ui.View):
             return
 
         self.stop()
-        target_label = (
-            f"{self.member.display_name} (`{self.member.id}`)"
-            if self.member is not None
-            else None
-        )
-        msg = format_roll_powerups_result(result, apply=True, target_label=target_label)
+        msg = format_roll_powerups_result(result, target_label=self._target_label())
         await interaction.response.edit_message(content=msg, view=None)
 
     @discord.ui.button(
@@ -636,7 +644,7 @@ class AdminMenuView(discord.ui.View):
 
         view = RollPowerUpsView(self.bot)
         await interaction.response.send_message(
-            view.preview_text(), view=view, ephemeral=True
+            view.confirmation_text(), view=view, ephemeral=True
         )
 
 

@@ -870,7 +870,9 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
         interaction = AsyncMock()
         await button.callback(interaction)
         interaction.response.send_message.assert_awaited_once()
-        self.assertIn("Dry run", interaction.response.send_message.call_args.args[0])
+        self.assertIn(
+            "Roll & Save", interaction.response.send_message.call_args.args[0]
+        )
         self.assertIsInstance(
             interaction.response.send_message.call_args.kwargs["view"],
             RollPowerUpsView,
@@ -885,7 +887,7 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
             "Power-ups are not available.", ephemeral=True
         )
 
-    async def test_roll_powerups_view_scope_member_force_preview_and_apply(self):
+    async def test_roll_powerups_view_scope_member_force_and_save(self):
         # Set up an active season with Player1 (111) and Player2 (222); Sleepy (999) not in season.
         today = self.data_manager.get_today()
         season_id = self.data_manager.create_season(
@@ -901,13 +903,28 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
 
         view = RollPowerUpsView(self.bot)
 
-        # Default preview: active_season (111 skipped, 222 granted), nothing persisted.
-        initial = view.preview_text()
+        # No dry-run preview button; confirm button is labeled Roll & Save.
+        self.assertIsNone(
+            next(
+                (
+                    c
+                    for c in view.children
+                    if getattr(c, "custom_id", None) == "admin:roll_powerups_preview"
+                ),
+                None,
+            )
+        )
+        apply_btn = find_child(view, "admin:roll_powerups_apply")
+        self.assertEqual(apply_btn.label, "Roll & Save")
+
+        # Default confirmation: active_season (111 skipped, 222 will grant), nothing persisted.
+        initial = view.confirmation_text()
         self.assertIn("Scope: `active_season`", initial)
-        self.assertIn("Eligible: 2 | Granted: 1 | Skipped (non-empty): 1", initial)
+        self.assertIn("Eligible: 2 | Will grant: 1 | Skipped (non-empty): 1", initial)
+        self.assertNotIn("Distribution", initial)
         self.assertEqual(self.data_manager.get_item_bank("222"), [])
 
-        # Toggle Force On -> both 111 and 222 eligible & granted.
+        # Toggle Force On -> both 111 and 222 eligible & will grant.
         force_btn = find_child(view, "admin:roll_powerups_force")
         force_interaction = AsyncMock()
         await force_btn.callback(force_interaction)
@@ -918,7 +935,7 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
             force_interaction.response.edit_message.call_args.kwargs["content"],
         )
         self.assertIn(
-            "Eligible: 2 | Granted: 2 | Skipped (non-empty): 0",
+            "Eligible: 2 | Will grant: 2 | Skipped (non-empty): 0",
             force_interaction.response.edit_message.call_args.kwargs["content"],
         )
 
@@ -944,27 +961,17 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
             scope_interaction.response.edit_message.call_args.kwargs["content"],
         )
         self.assertIn(
-            "Eligible: 3 | Granted: 3 | Skipped (non-empty): 0",
+            "Eligible: 3 | Will grant: 3 | Skipped (non-empty): 0",
             scope_interaction.response.edit_message.call_args.kwargs["content"],
         )
 
-        # Re-roll Preview button updates preview without persisting.
-        preview_btn = find_child(view, "admin:roll_powerups_preview")
-        preview_interaction = AsyncMock()
-        await preview_btn.callback(preview_interaction)
-        self.assertIn(
-            "Dry run",
-            preview_interaction.response.edit_message.call_args.kwargs["content"],
-        )
-        self.assertEqual(self.data_manager.get_item_bank("999"), [])
-
-        # Apply persists and removes the view; duplicate click is ignored.
-        apply_btn = find_child(view, "admin:roll_powerups_apply")
+        # Roll & Save persists and removes the view; counts only, no item reveal.
         apply_interaction = AsyncMock()
         await apply_btn.callback(apply_interaction)
         self.assertTrue(view.is_finished())
         apply_kwargs = apply_interaction.response.edit_message.call_args.kwargs
         self.assertIn("Mystery Boxes rolled & saved", apply_kwargs["content"])
+        self.assertNotIn("Distribution", apply_kwargs["content"])
         self.assertIsNone(apply_kwargs["view"])
         self.assertEqual(len(self.data_manager.get_item_bank("111")), 2)
         self.assertEqual(len(self.data_manager.get_item_bank("222")), 1)

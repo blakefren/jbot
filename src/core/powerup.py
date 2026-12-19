@@ -970,21 +970,15 @@ class PowerUpManager(BaseManager):
 
         return settlement
 
-    @serialize_game_action
-    def roll_powerups(
+    def _resolve_roll_powerups_targets(
         self,
-        scope: str = "active_season",
-        daily_question_id: int | None = None,
-        player_id: str | None = None,
-        force: bool = False,
-        apply: bool = False,
-        rng=None,
+        *,
+        scope: str,
+        daily_question_id: int | None,
+        player_id: str | None,
+        force: bool,
     ) -> dict:
-        """Roll 1 Mystery Box for eligible players (or a single player_id).
-
-        By default skips players who already hold an item; pass force=True to
-        roll anyway (rotating full banks via the reducer).
-        """
+        """Resolve eligible targets and bank state for an admin Mystery Box roll."""
         all_players = self.player_manager.get_all_players()
         recent_active_ids = (
             self.data_manager.get_recent_active_player_ids(
@@ -1020,21 +1014,7 @@ class PowerUpManager(BaseManager):
             else:
                 target_ids = {str(pid) for pid in all_players.keys()}
 
-        if not target_ids:
-            return {
-                "status": "ok",
-                "scope": scope,
-                "player_id": player_id,
-                "force": force,
-                "eligible": 0,
-                "granted": {},
-                "rotated_out": {},
-                "skipped": 0,
-                "applied": False,
-            }
-
         banks = self.data_manager.get_all_item_banks()
-        scores = self._standings_scores(all_players)
         inactive_ids = self._inactive_bank_holder_ids(
             banks, recent_active_ids=recent_active_ids
         )
@@ -1047,6 +1027,86 @@ class PowerUpManager(BaseManager):
                 if bank and str(pid) not in inactive_ids
             }
         )
+        will_skip = len(target_ids & already_granted)
+        return {
+            "status": "ok",
+            "all_players": all_players,
+            "target_ids": target_ids,
+            "banks": banks,
+            "inactive_ids": inactive_ids,
+            "already_granted": already_granted,
+            "eligible": len(target_ids),
+            "will_grant": len(target_ids) - will_skip,
+            "skipped": will_skip,
+        }
+
+    def preview_roll_powerups(
+        self,
+        scope: str = "active_season",
+        daily_question_id: int | None = None,
+        player_id: str | None = None,
+        force: bool = False,
+    ) -> dict:
+        """Return scope and eligible player counts without rolling any items."""
+        resolved = self._resolve_roll_powerups_targets(
+            scope=scope,
+            daily_question_id=daily_question_id,
+            player_id=player_id,
+            force=force,
+        )
+        if resolved.get("status") == "error":
+            return resolved
+        return {
+            "status": "ok",
+            "scope": scope,
+            "player_id": player_id,
+            "force": force,
+            "eligible": resolved["eligible"],
+            "will_grant": resolved["will_grant"],
+            "skipped": resolved["skipped"],
+        }
+
+    @serialize_game_action
+    def roll_powerups(
+        self,
+        scope: str = "active_season",
+        daily_question_id: int | None = None,
+        player_id: str | None = None,
+        force: bool = False,
+        rng=None,
+    ) -> dict:
+        """Roll and save 1 Mystery Box for eligible players (or a single player_id).
+
+        By default skips players who already hold an item; pass force=True to
+        roll anyway (rotating full banks via the reducer).
+        """
+        resolved = self._resolve_roll_powerups_targets(
+            scope=scope,
+            daily_question_id=daily_question_id,
+            player_id=player_id,
+            force=force,
+        )
+        if resolved.get("status") == "error":
+            return resolved
+
+        target_ids = resolved["target_ids"]
+        if not target_ids:
+            return {
+                "status": "ok",
+                "scope": scope,
+                "player_id": player_id,
+                "force": force,
+                "eligible": 0,
+                "granted": {},
+                "rotated_out": {},
+                "skipped": 0,
+            }
+
+        all_players = resolved["all_players"]
+        banks = resolved["banks"]
+        inactive_ids = resolved["inactive_ids"]
+        already_granted = resolved["already_granted"]
+        scores = self._standings_scores(all_players)
         synthetic_state = {pid: DailyPlayerState(guesses_count=1) for pid in target_ids}
 
         settlement = self.reducer.settle_mystery_boxes(
@@ -1059,7 +1119,7 @@ class PowerUpManager(BaseManager):
             rng=rng,
         )
 
-        if apply and (settlement.granted_items or settlement.cleared_banks):
+        if settlement.granted_items or settlement.cleared_banks:
             audit_dq_id = (
                 self.data_manager.get_previous_daily_question_id(daily_question_id)
                 if daily_question_id is not None
@@ -1088,32 +1148,19 @@ class PowerUpManager(BaseManager):
             "granted": settlement.granted_items,
             "rotated_out": settlement.rotated_out,
             "skipped": len(target_ids) - len(settlement.granted_items),
-            "applied": apply,
         }
 
 
 def format_roll_powerups_result(
     result: dict,
     *,
-    apply: bool,
     target_label: str | None = None,
-    dry_run_hint: str = "pass `apply:True` to commit",
 ) -> str:
-    """Format the summary of a ``PowerUpManager.roll_powerups`` call."""
+    """Format the counts-only summary of a ``PowerUpManager.roll_powerups`` call."""
     if result.get("status") == "error":
         return f"Error: {result['message']}"
 
     granted = result["granted"]
-    counts: dict[str, int] = {}
-    for item in granted.values():
-        counts[item] = counts.get(item, 0) + 1
-    dist = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "none"
-
-    header = (
-        "✅ **Mystery Boxes rolled & saved**"
-        if apply
-        else f"🔍 **Dry run ({dry_run_hint})**"
-    )
     target_line = (
         f"Target: {target_label}"
         if target_label is not None
@@ -1122,10 +1169,9 @@ def format_roll_powerups_result(
     if result.get("force"):
         target_line += " (force: True)"
     lines = [
-        header,
+        "✅ **Mystery Boxes rolled & saved**",
         target_line,
         f"Eligible: {result['eligible']} | Granted: {len(granted)} | Skipped (non-empty): {result['skipped']}",
-        f"Distribution: {dist}",
     ]
     if result["rotated_out"]:
         lines.append(f"Rotated out (full bank): {len(result['rotated_out'])}")

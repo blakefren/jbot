@@ -478,27 +478,26 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
             self.data_manager.initialize_player_season_score(pid, self.season_id)
             self.data_manager.log_powerup_usage(pid, "rest", None, None)
 
-    async def test_dry_run_does_not_persist(self):
-        await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="active_season", apply=False
-        )
-        msg = self.ctx.send.call_args[0][0]
-        self.assertIn("Dry run", msg)
-        self.assertIn("Eligible: 3 | Granted: 3 | Skipped (non-empty): 0", msg)
-        for pid in ("p1", "p2", "p3", "p4"):
-            self.assertEqual(self.data_manager.get_item_bank(pid), [])
-
-    async def test_apply_active_season_skips_non_empty_and_updates_snapshot(self):
+    async def test_active_season_skips_non_empty_updates_snapshot_and_hides_items(self):
         self.game.set_daily_question()
         today_dq_id = self.game.daily_question_id
         self.data_manager.set_item_bank("p1", ["boost"])
 
-        await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="active_season", apply=True
-        )
+        await self.cog.roll_powerups.callback(self.cog, self.ctx, scope="active_season")
         msg = self.ctx.send.call_args[0][0]
         self.assertIn("Mystery Boxes rolled & saved", msg)
         self.assertIn("Eligible: 3 | Granted: 2 | Skipped (non-empty): 1", msg)
+        self.assertNotIn("Distribution", msg)
+        for item in (
+            "freebie",
+            "shield",
+            "pickpocket",
+            "steal",
+            "boost",
+            "heist",
+            "superboost",
+        ):
+            self.assertNotIn(item, msg.lower())
 
         self.assertEqual(self.data_manager.get_item_bank("p1"), ["boost"])
         self.assertEqual(len(self.data_manager.get_item_bank("p2")), 1)
@@ -517,7 +516,7 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
         self.game.handle_guess("p2", "Bob", "wrong")
 
         await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="today_participants", apply=True
+            self.cog, self.ctx, scope="today_participants"
         )
         self.assertEqual(len(self.data_manager.get_item_bank("p2")), 1)
         self.assertEqual(self.data_manager.get_item_bank("p1"), [])
@@ -525,29 +524,28 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
 
     async def test_today_participants_requires_active_question(self):
         await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="today_participants", apply=True
+            self.cog, self.ctx, scope="today_participants"
         )
         msg = self.ctx.send.call_args[0][0]
         self.assertIn("No active daily question", msg)
 
     async def test_all_players_scope(self):
-        await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="all_players", apply=True
-        )
+        await self.cog.roll_powerups.callback(self.cog, self.ctx, scope="all_players")
         for pid in ("p1", "p2", "p3", "p4"):
             self.assertEqual(len(self.data_manager.get_item_bank(pid)), 1)
 
-    async def test_single_member_target(self):
+    async def test_single_member_target_hides_item_name(self):
         member = MagicMock()
         member.id = "p4"
         member.display_name = "Dave"
 
-        await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, member=member, apply=True
-        )
+        await self.cog.roll_powerups.callback(self.cog, self.ctx, member=member)
         msg = self.ctx.send.call_args[0][0]
         self.assertIn("Target: Dave (`p4`)", msg)
-        self.assertEqual(len(self.data_manager.get_item_bank("p4")), 1)
+        self.assertIn("Eligible: 1 | Granted: 1 | Skipped (non-empty): 0", msg)
+        self.assertNotIn("Distribution", msg)
+        rolled_item = self.data_manager.get_item_bank("p4")[0]
+        self.assertNotIn(rolled_item, msg.lower())
         for pid in ("p1", "p2", "p3"):
             self.assertEqual(self.data_manager.get_item_bank(pid), [])
 
@@ -556,9 +554,7 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
         member.id = "missing"
         member.display_name = "Ghost"
 
-        await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, member=member, apply=True
-        )
+        await self.cog.roll_powerups.callback(self.cog, self.ctx, member=member)
         msg = self.ctx.send.call_args[0][0]
         self.assertIn("Player missing not found", msg)
 
@@ -567,7 +563,7 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
         self.data_manager.set_item_bank("p2", ["shield", "freebie"])
 
         await self.cog.roll_powerups.callback(
-            self.cog, self.ctx, scope="active_season", force=True, apply=True
+            self.cog, self.ctx, scope="active_season", force=True
         )
         msg = self.ctx.send.call_args[0][0]
         self.assertIn("(force: True)", msg)
@@ -590,7 +586,7 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
             side_effect=RuntimeError("db boom"),
         ):
             with self.assertRaises(RuntimeError):
-                pm.roll_powerups(scope="active_season", apply=True)
+                pm.roll_powerups(scope="active_season")
 
         for pid in ("p1", "p2", "p3"):
             self.assertEqual(self.data_manager.get_item_bank(pid), [])

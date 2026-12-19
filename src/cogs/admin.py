@@ -325,9 +325,8 @@ class Admin(commands.Cog):
         scope: str = "active_season",
         member: discord.Member = None,
         force: bool = False,
-        apply: bool = False,
     ):
-        """(admin) Roll Mystery Boxes for eligible players or a single member."""
+        """(admin) Roll and save Mystery Boxes for eligible players or a single member."""
         await ctx.defer(ephemeral=True)
 
         game = self.bot.game
@@ -342,13 +341,12 @@ class Admin(commands.Cog):
             daily_question_id=active_dq_id,
             player_id=str(member.id) if member is not None else None,
             force=force,
-            apply=apply,
         )
         target_label = (
             f"{member.display_name} (`{member.id}`)" if member is not None else None
         )
         await ctx.send(
-            format_roll_powerups_result(result, apply=apply, target_label=target_label),
+            format_roll_powerups_result(result, target_label=target_label),
             ephemeral=True,
         )
 
