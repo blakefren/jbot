@@ -38,7 +38,7 @@ extend it for new rules.
   all banks).
 - `DailyGameSimulator` skips derived/audit rows (`rest_wakeup`, `crowd_wisdom`,
   `shield_bonus`, `freebie_bonus`, legacy `insure_bonus`, `discard:*`,
-  `item_grant:*`) and replays persisted `target_user_id` values without
+  `item_grant:*`, `admin_grant:*`) and replays persisted `target_user_id` values without
   re-rolling random/auto targets.
 - Every power-up runs in one `DataManager.transaction()` under
   `@serialize_game_action`, with `snapshot_transaction_state` /

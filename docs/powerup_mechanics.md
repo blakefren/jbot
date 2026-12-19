@@ -94,6 +94,7 @@ event_sequence INTEGER  -- per-question ordering shared with guesses
 | `rest` | Player rests during an active question | Applied |
 | `discard:<item>` | Slot 1 discarded (audit marker) | Skipped |
 | `item_grant:<item>` | End-of-day Mystery Box grant (idempotency marker) | Skipped |
+| `admin_grant:<item>` | Out-of-band admin Mystery Box grant (audit marker) | Skipped |
 | `shield_bonus` | Unattacked Shield `+10` payout (idempotency marker) | Skipped |
 | `freebie_bonus` | Legacy deferred Freebie payout (no longer written) | Skipped |
 | `rest_wakeup` | Rest multiplier applied at next correct guess | Skipped |
@@ -307,7 +308,7 @@ The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. Public o
 
 The interaction matrix above is enforced by the live/replay contract suite in `tests/src/core/test_live_replay_parity.py`. The focused tests in `tests/src/core/test_powerup*.py` and `tests/src/core/test_mystery_box_reducer.py` remain the detailed arithmetic and validation contract.
 
-The `DailyGameSimulator` replays `powerup_usage` rows interleaved with guesses using the same `DailyGameReducer`, so answer corrections (`/admin add_answer`) recalculate scores accurately. Attack targets (including random Pickpocket picks and auto-locked Heist targets) are persisted with the event, so replay never re-rolls them. Derived and audit markers (`rest_wakeup`, `crowd_wisdom`, `shield_bonus`, `freebie_bonus`, legacy `insure_bonus`, `discard:*`, `item_grant:*`) are skipped and recomputed by `handle_guess` / `end_of_day` where applicable. Item banks are not replayed: corrections change scores, not inventories.
+The `DailyGameSimulator` replays `powerup_usage` rows interleaved with guesses using the same `DailyGameReducer`, so answer corrections (`/admin add_answer`) recalculate scores accurately. Attack targets (including random Pickpocket picks and auto-locked Heist targets) are persisted with the event, so replay never re-rolls them. Derived and audit markers (`rest_wakeup`, `crowd_wisdom`, `shield_bonus`, `freebie_bonus`, legacy `insure_bonus`, `discard:*`, `item_grant:*`, `admin_grant:*`) are skipped and recomputed by `handle_guess` / `end_of_day` where applicable. Item banks are not replayed: corrections change scores, not inventories.
 
 ---
 

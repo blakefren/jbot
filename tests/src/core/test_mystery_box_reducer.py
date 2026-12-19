@@ -359,7 +359,12 @@ class TestMysteryBoxReducer(unittest.TestCase):
         )
 
     def test_audit_and_derived_events_are_noops_in_reducer_and_simulator(self):
-        for ptype in ("discard:shield", "shield_bonus", "item_grant:heist"):
+        for ptype in (
+            "discard:shield",
+            "shield_bonus",
+            "item_grant:heist",
+            "admin_grant:heist",
+        ):
             res = self._powerup({}, "p1", ptype)
             self.assertIsNone(res.transition.rejection_reason)
 
@@ -370,6 +375,7 @@ class TestMysteryBoxReducer(unittest.TestCase):
             hint_timestamp=None,
             events=[
                 PowerUpEvent("2026-12-07 09:00:00", "p1", "discard:shield", None),
+                PowerUpEvent("2026-12-07 09:30:00", "p1", "admin_grant:steal", None),
                 GuessEvent("2026-12-07 10:00:00", "p1", "4"),
                 PowerUpEvent("2026-12-07 20:00:00", "p1", "shield_bonus", None),
                 PowerUpEvent("2026-12-07 20:00:01", "p1", "item_grant:boost", None),

@@ -324,7 +324,7 @@ class DailyGameReducer:
         ptype = event.powerup_type
 
         if ptype in DERIVED_EVENT_TYPES or ptype.startswith(
-            ("discard:", "item_grant:")
+            ("discard:", "item_grant:", "admin_grant:")
         ):
             return ReducerResult(draft.states, PowerUpTransition())
 

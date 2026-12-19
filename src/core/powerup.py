@@ -1145,11 +1145,6 @@ class PowerUpManager(BaseManager):
         )
 
         if settlement.granted_items or settlement.cleared_banks:
-            audit_dq_id = (
-                self.data_manager.get_previous_daily_question_id(daily_question_id)
-                if daily_question_id is not None
-                else None
-            )
             with self.data_manager.transaction():
                 for pid, new_bank in settlement.item_banks.items():
                     if new_bank == banks.get(pid, []):
@@ -1161,7 +1156,7 @@ class PowerUpManager(BaseManager):
                         )
                 for pid, item in settlement.granted_items.items():
                     self.data_manager.log_powerup_usage(
-                        pid, f"item_grant:{item}", None, audit_dq_id
+                        pid, f"admin_grant:{item}", None, daily_question_id
                     )
 
         return {

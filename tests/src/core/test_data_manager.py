@@ -1398,9 +1398,13 @@ class TestPendingPowerupDataManager(unittest.TestCase):
         self.data_manager.initialize_player_season_score("season_only", season_id)
         self.data_manager.log_player_guess("attacker", "Attacker", dq_id, "A", True)
         self.data_manager.log_powerup_usage("target", "rest", None, dq_id)
-        # item_grant:* rows should not mark a dormant player as active
+        # item_grant:* and admin_grant:* rows should not mark a dormant player as active
         self.data_manager.log_powerup_usage(
             "grant_only", "item_grant:freebie", None, dq_id
+        )
+        self.data_manager.create_player("admin_grant_only", "AdminGrantOnly")
+        self.data_manager.log_powerup_usage(
+            "admin_grant_only", "admin_grant:boost", None, dq_id
         )
 
         active = self.data_manager.get_recent_active_player_ids(days=3)

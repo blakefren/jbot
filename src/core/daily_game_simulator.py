@@ -85,7 +85,7 @@ class DailyGameSimulator:
             "insure_bonus",
             "shield_bonus",
             "freebie_bonus",
-        } or event.powerup_type.startswith(("discard:", "item_grant:")):
+        } or event.powerup_type.startswith(("discard:", "item_grant:", "admin_grant:")):
             # Derived/audit markers are recomputed during handle_guess / end_of_day.
             return
 

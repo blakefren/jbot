@@ -1186,6 +1186,7 @@ class DataManager:
             FROM powerup_usage
             WHERE used_at >= datetime('now', ?)
               AND powerup_type NOT LIKE 'item_grant:%'
+              AND powerup_type NOT LIKE 'admin_grant:%'
             """,
             (window, window),
         )

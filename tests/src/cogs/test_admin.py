@@ -508,8 +508,16 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
         snap = self.data_manager.get_daily_snapshot(today_dq_id)
         self.assertEqual(snap["p2"].item_bank, self.data_manager.get_item_bank("p2"))
         self.assertEqual(snap["p3"].item_bank, self.data_manager.get_item_bank("p3"))
-        # Does not block tonight's 8 PM Mystery Box settlement on today_dq_id.
+        # Does not block tonight's 8 PM Mystery Box settlement on today_dq_id,
+        # and writes traceable admin_grant:<item> audit rows on today_dq_id.
         self.assertEqual(self.data_manager.get_item_grant_user_ids(today_dq_id), set())
+        usage_rows = self.data_manager.get_powerup_usages_for_question(today_dq_id)
+        admin_grants = {
+            row["user_id"]: row["powerup_type"]
+            for row in usage_rows
+            if row["powerup_type"].startswith("admin_grant:")
+        }
+        self.assertEqual(set(admin_grants.keys()), {"p2", "p3"})
 
     async def test_today_participants_scope(self):
         self.game.set_daily_question()
