@@ -30,7 +30,7 @@ extend it for new rules.
   snapshotted in `daily_player_states.item_bank` for mid-day skip rollback and
   reset to `[]` on broken streak (`💔`) and season rollover.
 - Two-step evening lifecycle: `apply_crowd_wisdom_bonus()` credits unattacked
-  Tier-1 `shield_bonuses`, deferred `freebie_bonuses`, and
+  Tier-1 `shield_bonuses` and
   `crowd_wisdom_bonuses` **before** `RolesGameMode` and the evening leaderboard;
   `end_daily_game()` resets broken streaks and runs the 3-step
   `settle_mystery_boxes()` (clear `💔` banks, slide full `2/2` participant

@@ -1373,19 +1373,15 @@ class TestPendingPowerupDataManager(unittest.TestCase):
             DataManager._parse_item_bank('["freebie", "shield"]'), ["freebie", "shield"]
         )
 
-    def test_get_shield_freebie_and_item_grant_user_ids(self):
+    def test_get_shield_and_item_grant_user_ids(self):
         q = Question("Q?", "A", "Cat", 100, "test", "Hint")
         dq_id = self.data_manager.log_daily_question(q)
         self.data_manager.log_powerup_usage("attacker", "shield_bonus", None, dq_id)
-        self.data_manager.log_powerup_usage("target", "freebie_bonus", None, dq_id)
         self.data_manager.log_powerup_usage("attacker", "item_grant:boost", None, dq_id)
         self.data_manager.log_powerup_usage("target", "steal", "attacker", dq_id)
 
         self.assertEqual(
             self.data_manager.get_shield_bonus_awarded_user_ids(dq_id), {"attacker"}
-        )
-        self.assertEqual(
-            self.data_manager.get_freebie_bonus_awarded_user_ids(dq_id), {"target"}
         )
         self.assertEqual(self.data_manager.get_item_grant_user_ids(dq_id), {"attacker"})
 

@@ -317,7 +317,7 @@ class TestMysteryBoxSettlementAndRollbacks(unittest.TestCase):
         self,
     ):
         # p1: Shield + solves (unattacked -> +10 shield_bonus at EoD)
-        # p2: Freebie only, never solves or rests (-> +10 silent freebie_bonus at EoD)
+        # p2: Freebie only, never solves or rests (+10 paid immediately on use)
         # p3: Shield + misses (-> no shield_bonus, streak resets, bank cleared)
         self.player_manager.set_item_bank("1", ["shield"])
         self.player_manager.set_item_bank("2", ["freebie"])
@@ -328,12 +328,12 @@ class TestMysteryBoxSettlementAndRollbacks(unittest.TestCase):
         self.powerups.use_active_item("3", self.qid)
         self.runner.handle_guess("1", "Alice", "4")
 
-        # Evening: apply_crowd_wisdom_bonus settles shield_bonus, freebie_bonus, crowd_wisdom
+        # Evening: apply_crowd_wisdom_bonus settles shield_bonus and crowd_wisdom
         self.runner.apply_crowd_wisdom_bonus()
         p1_after_cw = self.player_manager.get_player("1").score
         p2_after_cw = self.player_manager.get_player("2").score
 
-        # Calling end_daily_game afterwards must NOT double-pay shield_bonus or freebie_bonus
+        # Calling end_daily_game afterwards must NOT double-pay shield_bonus or Freebie
         self.runner.end_daily_game()
         self.assertEqual(self.player_manager.get_player("1").score, p1_after_cw)
         self.assertEqual(self.player_manager.get_player("2").score, p2_after_cw)

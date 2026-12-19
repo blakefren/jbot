@@ -99,7 +99,7 @@ The hint is revealed in a reminder message. This is also a **deadline**: the bef
 
 ### Evening / Answer Reveal
 
-The answer is revealed. Unattacked Shield payouts, deferred Freebies, and Crowd Wisdom settle, and the evening leaderboard posts with **badges** showing each player's notable achievements for the day. Then end-of-day settlement runs: broken streaks (💔) reset and those players' item banks are emptied, and every participant silently receives a new Mystery Box. The day ends.
+The answer is revealed. Unattacked Shield payouts and Crowd Wisdom settle, and the evening leaderboard posts with **badges** showing each player's notable achievements for the day. Then end-of-day settlement runs: broken streaks (💔) reset and those players' item banks are emptied, and every participant silently receives a new Mystery Box. The day ends.
 
 ### Overnight
 

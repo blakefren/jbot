@@ -1163,16 +1163,6 @@ class DataManager:
         rows = self._db.execute_query(query, (daily_question_id,))
         return {row["user_id"] for row in rows}
 
-    def get_freebie_bonus_awarded_user_ids(self, daily_question_id: int) -> set[str]:
-        """Returns user IDs that already received a deferred Freebie EOD payout today."""
-        query = """
-            SELECT DISTINCT user_id
-            FROM powerup_usage
-            WHERE question_id = ? AND powerup_type = 'freebie_bonus'
-        """
-        rows = self._db.execute_query(query, (daily_question_id,))
-        return {row["user_id"] for row in rows}
-
     def get_item_grant_user_ids(self, daily_question_id: int) -> set[str]:
         """Returns user IDs that already received a Mystery Box grant for this question."""
         query = """

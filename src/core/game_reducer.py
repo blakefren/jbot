@@ -36,7 +36,6 @@ class GuessTransition:
     points_earned: int
     rest_bonus: int = 0
     consume_pending_rest_multiplier: bool = False
-    freebie_bonus: int = 0
     item_boost_bonus: int = 0
     attack_attacker_id: str | None = None
     attack_type: str | None = None
@@ -67,7 +66,6 @@ class EndOfDayTransition:
 
     streak_resets: dict[str, int] = field(default_factory=dict)
     shield_bonuses: dict[str, int] = field(default_factory=dict)
-    freebie_bonuses: dict[str, int] = field(default_factory=dict)
     crowd_wisdom_bonuses: dict[str, int] = field(default_factory=dict)
     crowd_wisdom_multiplier: float = 0.0
     correct_solvers: int = 0
@@ -238,8 +236,6 @@ class DailyGameReducer:
                 state.score_earned += rest_bonus
                 state.bonuses["rest"] = rest_bonus
 
-        freebie_bonus = self._credit_pending_freebies(state)
-
         item_boost_bonus = 0
         if state.item_multiplier > 0.0 and state.ordinary_points > 0:
             item_boost_bonus = round(state.ordinary_points * state.item_multiplier)
@@ -255,15 +251,10 @@ class DailyGameReducer:
 
         return GuessTransition(
             points_earned=(
-                points_earned
-                + rest_bonus
-                + freebie_bonus
-                + item_boost_bonus
-                - attack_transfer
+                points_earned + rest_bonus + item_boost_bonus - attack_transfer
             ),
             rest_bonus=rest_bonus,
             consume_pending_rest_multiplier=consume_pending_rest_multiplier,
-            freebie_bonus=freebie_bonus,
             item_boost_bonus=item_boost_bonus,
             attack_attacker_id=attack_attacker_id,
             attack_type=attack_type,
@@ -349,14 +340,12 @@ class DailyGameReducer:
             whiffed_attack_type = state.incoming_attack_type
             state.incoming_attack_from = None
             state.incoming_attack_type = None
-            freebie_delta = self._credit_pending_freebies(state)
             return ReducerResult(
                 draft.states,
                 PowerUpTransition(
                     pending_rest_multiplier_increment=self.rest_increment(
                         rest_rank_fraction
                     ),
-                    self_score_delta=freebie_delta,
                     whiffed_attack_from=whiffed_attack_from,
                     whiffed_attack_type=whiffed_attack_type,
                 ),
@@ -365,7 +354,12 @@ class DailyGameReducer:
         if ptype == "freebie":
             state = self._get_state(draft, user_id)
             state.freebie_count += 1
-            freebie_delta = self._credit_pending_freebies(state)
+            freebie_delta = max(0, self.freebie_bonus)
+            if freebie_delta > 0:
+                state.score_earned += freebie_delta
+                state.bonuses["freebie"] = (
+                    state.bonuses.get("freebie", 0) + freebie_delta
+                )
             return ReducerResult(
                 draft.states,
                 PowerUpTransition(self_score_delta=freebie_delta),
@@ -480,10 +474,8 @@ class DailyGameReducer:
         already_awarded_crowd_wisdom: set[str] | None = None,
         apply_shield_bonus: bool = True,
         already_awarded_shield: set[str] | None = None,
-        apply_freebie_bonus: bool = True,
-        already_awarded_freebie: set[str] | None = None,
     ) -> ReducerResult:
-        """Settle streaks, shield/freebie payouts, and Crowd Wisdom deterministically."""
+        """Settle streaks, shield payouts, and Crowd Wisdom deterministically."""
         next_state = deepcopy(dict(daily_state))
         previous_keepers = prev_streak_keepers or set()
         transition = EndOfDayTransition()
@@ -517,16 +509,6 @@ class DailyGameReducer:
                     state.score_earned += self.shield_unattacked_bonus
                     state.bonuses["shield"] = self.shield_unattacked_bonus
                     transition.shield_bonuses[user_id] = self.shield_unattacked_bonus
-
-        # Deferred Freebie EOD payout (for Freebies not bundled into Solve/Rest).
-        if apply_freebie_bonus and self.freebie_bonus > 0:
-            awarded_freebie = already_awarded_freebie or set()
-            for user_id, state in next_state.items():
-                if state.freebie_count <= 0 or user_id in awarded_freebie:
-                    continue
-                uncredited = self._credit_pending_freebies(state)
-                if uncredited > 0:
-                    transition.freebie_bonuses[user_id] = uncredited
 
         if apply_crowd_wisdom:
             correct_solvers, active_participants = self._count_active_players(
@@ -790,18 +772,6 @@ class DailyGameReducer:
         pool = active_pool if active_pool else eligible
         chooser = rng if rng is not None else random
         return chooser.choice(pool)
-
-    def _credit_pending_freebies(self, state: DailyPlayerState) -> int:
-        """Credit any uncredited Freebie bonuses and return the delta applied."""
-        if state.freebie_count <= 0 or self.freebie_bonus <= 0:
-            return 0
-        expected_total = state.freebie_count * self.freebie_bonus
-        already_credited = state.bonuses.get("freebie", 0)
-        uncredited = max(0, expected_total - already_credited)
-        if uncredited > 0:
-            state.score_earned += uncredited
-            state.bonuses["freebie"] = expected_total
-        return uncredited
 
     @staticmethod
     def _recalculate_item_boost(state: DailyPlayerState) -> int:

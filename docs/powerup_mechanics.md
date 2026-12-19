@@ -95,7 +95,7 @@ event_sequence INTEGER  -- per-question ordering shared with guesses
 | `discard:<item>` | Slot 1 discarded (audit marker) | Skipped |
 | `item_grant:<item>` | End-of-day Mystery Box grant (idempotency marker) | Skipped |
 | `shield_bonus` | Unattacked Shield `+10` payout (idempotency marker) | Skipped |
-| `freebie_bonus` | Deferred Freebie payout (idempotency marker) | Skipped |
+| `freebie_bonus` | Legacy deferred Freebie payout (no longer written) | Skipped |
 | `rest_wakeup` | Rest multiplier applied at next correct guess | Skipped |
 | `crowd_wisdom` | Crowd Wisdom payout (idempotency marker) | Skipped |
 | `jinx`, `jinx_late`, `jinx_preload`, `insure`, `insure_preload`, `insure_bonus` | Legacy (no longer written) | Ignored |
@@ -276,7 +276,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 | Late Boost / Superboost | Public one-line score update |
 | Forward attack | Private confirmation; public when the target solves (or rests → whiff) |
 | Retroactive attack | Public immediately (landed, deflected, pierced, or nothing to steal) |
-| Rest | Public rest message (with any Freebie and whiff lines) + private answer reveal |
+| Rest | Public rest message (with any whiff line) + private answer reveal |
 
 The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. Public outcomes from the menu are posted as new channel messages (not replies); `/power use` posts public outcomes as a public reply.
 
@@ -345,7 +345,7 @@ The `DailyGameSimulator` replays `powerup_usage` rows interleaved with guesses u
 - [x] Does `DailyGameReducer` contain zero DB calls or Discord calls?
 - [x] Do all percentage modifiers use `ordinary_points`, with item/rest/Crowd Wisdom bonuses excluded from steals?
 - [x] Is the unattacked Shield payout credited before Crowd Wisdom totals, evening roles, and the leaderboard?
-- [x] Is end-of-day settlement idempotent (`item_grant:*`, `shield_bonus`, `freebie_bonus`, `crowd_wisdom` markers)?
+- [x] Is end-of-day settlement idempotent (`item_grant:*`, `shield_bonus`, `crowd_wisdom` markers)?
 - [x] Is Heist capped at one copy across all banks at roll time?
 - [x] Are derived/audit markers skipped in simulator replay, and attack targets persisted so replay never re-rolls them?
 - [x] Do interactive confirmations guard against a stale Slot 1 (`expected_item`)?

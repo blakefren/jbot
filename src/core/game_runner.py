@@ -431,17 +431,11 @@ class GameRunner:
                                 self.daily_question_id
                             )
                         )
-                        already_awarded_freebie_ids = (
-                            self.data_manager.get_freebie_bonus_awarded_user_ids(
-                                self.daily_question_id
-                            )
-                        )
                         transition = powerup_manager.reduce_end_of_day(
                             initial_players,
                             prev_streak_keepers=previous_keepers,
                             apply_crowd_wisdom=False,
                             already_awarded_shield=already_awarded_shield_ids,
-                            already_awarded_freebie=already_awarded_freebie_ids,
                         )
                         for user_id in transition.streak_resets:
                             self.player_manager.reset_streak(user_id)
@@ -449,11 +443,6 @@ class GameRunner:
                             self.player_manager.update_score(user_id, bonus)
                             self.data_manager.log_powerup_usage(
                                 user_id, "shield_bonus", None, self.daily_question_id
-                            )
-                        for user_id, bonus in transition.freebie_bonuses.items():
-                            self.player_manager.update_score(user_id, bonus)
-                            self.data_manager.log_powerup_usage(
-                                user_id, "freebie_bonus", None, self.daily_question_id
                             )
                         powerup_manager.settle_mystery_boxes(
                             transition.streak_resets, self.daily_question_id
@@ -1130,28 +1119,17 @@ class GameRunner:
                         self.daily_question_id
                     )
                 )
-                already_awarded_freebie_ids = (
-                    self.data_manager.get_freebie_bonus_awarded_user_ids(
-                        self.daily_question_id
-                    )
-                )
                 transition = powerup_manager.reduce_end_of_day(
                     initial_players,
                     apply_streak_resets=False,
                     apply_crowd_wisdom=True,
                     already_awarded_crowd_wisdom=already_awarded_user_ids,
                     already_awarded_shield=already_awarded_shield_ids,
-                    already_awarded_freebie=already_awarded_freebie_ids,
                 )
                 for user_id, bonus in transition.shield_bonuses.items():
                     self.player_manager.update_score(user_id, bonus)
                     self.data_manager.log_powerup_usage(
                         user_id, "shield_bonus", None, self.daily_question_id
-                    )
-                for user_id, bonus in transition.freebie_bonuses.items():
-                    self.player_manager.update_score(user_id, bonus)
-                    self.data_manager.log_powerup_usage(
-                        user_id, "freebie_bonus", None, self.daily_question_id
                     )
                 for user_id, bonus in transition.crowd_wisdom_bonuses.items():
                     self.player_manager.update_score(user_id, bonus)

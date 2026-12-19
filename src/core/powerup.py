@@ -459,12 +459,6 @@ class PowerUpManager(BaseManager):
         if transition.consume_pending_rest_multiplier:
             self.data_manager.clear_pending_multiplier(pid)
 
-        if transition.freebie_bonus > 0:
-            self.player_manager.update_score(pid, transition.freebie_bonus)
-            messages.append(
-                f"{self.emoji_freebie} Freebie! (+{transition.freebie_bonus})"
-            )
-
         if transition.item_boost_bonus > 0:
             self.player_manager.update_score(pid, transition.item_boost_bonus)
             messages.append(
@@ -537,8 +531,6 @@ class PowerUpManager(BaseManager):
         already_awarded_crowd_wisdom: set[str] | None = None,
         apply_shield_bonus: bool = True,
         already_awarded_shield: set[str] | None = None,
-        apply_freebie_bonus: bool = True,
-        already_awarded_freebie: set[str] | None = None,
     ):
         """Apply the shared end-of-day settlement and retain its next state."""
         result = self.reducer.reduce_end_of_day(
@@ -550,8 +542,6 @@ class PowerUpManager(BaseManager):
             already_awarded_crowd_wisdom=already_awarded_crowd_wisdom,
             apply_shield_bonus=apply_shield_bonus,
             already_awarded_shield=already_awarded_shield,
-            apply_freebie_bonus=apply_freebie_bonus,
-            already_awarded_freebie=already_awarded_freebie,
         )
         self._adopt_daily_state(result.daily_state)
         return result.transition
@@ -884,9 +874,6 @@ class PowerUpManager(BaseManager):
         )
         self.data_manager.log_powerup_usage(pid, "rest", None, question_id)
 
-        if transition.self_score_delta > 0:
-            self.player_manager.update_score(pid, transition.self_score_delta)
-
         self.data_manager.increment_pending_multiplier(
             pid, transition.pending_rest_multiplier_increment
         )
@@ -903,10 +890,6 @@ class PowerUpManager(BaseManager):
             f"{self.emoji_rest} <@{pid}> is resting today. "
             f"Streak frozen. ×{multiplier_display:.2f} bonus on next correct answer."
         )
-        if transition.self_score_delta > 0:
-            rest_line += (
-                f" ({self.emoji_freebie} +{transition.self_score_delta} Freebie)"
-            )
 
         public_parts = [rest_line]
         if transition.whiffed_attack_from:
