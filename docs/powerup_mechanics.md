@@ -311,6 +311,21 @@ The `DailyGameSimulator` replays `powerup_usage` rows interleaved with guesses u
 
 ---
 
+## Admin Tools
+
+Admins can grant Mystery Boxes out of band using `/admin roll_powerups` or the **Roll Power-ups** button in the ⚙️ Admin menu. Both run the same `PowerUpManager.roll_powerups()` path, rolling and saving in one step (the admin menu shows a confirmation with scope and eligible/grant/skip counts before clicking **Roll & Save**).
+
+- **Scopes** (mutually exclusive with targeting a single `member`):
+  - `active_season` (default): players in the active season who have been active in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (or participated today).
+  - `today_participants`: players who have participated in today's live question (requires an active question).
+  - `all_players`: every registered player.
+- **`force`** (default `False`): by default, players who already hold an item are skipped. Setting `force: True` rolls for them anyway, sliding full banks (`>= JBOT_ITEM_BANK_CAPACITY`) off the front via the reducer.
+- **Inactivity cleanup**: before rolling, any non-participating player with a non-empty bank who has been inactive for at least `JBOT_ITEM_BANK_INACTIVE_DAYS` days has their bank cleared, freeing a stuck 👑 Heist back into the pool.
+- **Counts-only results**: because admins are also players, the ephemeral summary reports counts only (`Eligible`, `Granted`, `Skipped`, and `Rotated out`) — never per-player items or aggregate item distributions, even for a single-member roll.
+- **Snapshot & evening compatibility**: when a daily question is live, today's snapshot `item_bank` is updated so `/admin skip` does not undo the grant, and the audit row does not block tonight's 8:00 PM Mystery Box settlement.
+
+---
+
 ## Config Reference
 
 | Key | Default | Effect |

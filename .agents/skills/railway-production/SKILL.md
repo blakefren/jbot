@@ -49,6 +49,15 @@ Relative dataset paths in `sources.toml` resolve against `JBOT_DATASETS_DIR`
 `railway logs` for live logs, `railway ssh` for a shell. These need the
 Railway CLI and the user's credentials; ask before running them.
 
+## Admin operations
+
+- `/admin roll_powerups` (or the **Roll Power-ups** button in the ⚙️ Admin
+  menu): rolls and saves Mystery Boxes in one step for `active_season`
+  (narrowed to players active in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days),
+  `today_participants`, `all_players`, or a single `member`. Skips non-empty
+  banks unless `force: True`, clears inactive banks before rolling to free any
+  stuck Heist, and reports counts only (no item reveal).
+
 ## Deploying responsibly
 
 Players are active daily. Batch changes, avoid deploying mid-round when a
