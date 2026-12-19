@@ -21,6 +21,7 @@ def make_config(
     rest_multiplier_bottom=None,
     seasons_enabled=False,
     item_bank_capacity=2,
+    item_bank_inactive_days=3,
     freebie_bonus=10,
     shield_unattacked_bonus=10,
     pickpocket_ratio=0.20,
@@ -38,6 +39,7 @@ def make_config(
 
     values = {
         "JBOT_ITEM_BANK_CAPACITY": str(item_bank_capacity),
+        "JBOT_ITEM_BANK_INACTIVE_DAYS": str(item_bank_inactive_days),
         "JBOT_FREEBIE_BONUS": str(freebie_bonus),
         "JBOT_SHIELD_UNATTACKED_BONUS": str(shield_unattacked_bonus),
         "JBOT_PICKPOCKET_RATIO": str(pickpocket_ratio),

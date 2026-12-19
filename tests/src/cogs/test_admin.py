@@ -473,9 +473,10 @@ class TestAdminRollPowerups(unittest.IsolatedAsyncioTestCase):
             (today - timedelta(days=4)).isoformat(),
             (today + timedelta(days=25)).isoformat(),
         )
-        # Only p1, p2, p3 are in the active season; p4 is not.
+        # Only p1, p2, p3 are in the active season (with recent activity); p4 is not.
         for pid in ("p1", "p2", "p3"):
             self.data_manager.initialize_player_season_score(pid, self.season_id)
+            self.data_manager.log_powerup_usage(pid, "rest", None, None)
 
     async def test_dry_run_does_not_persist(self):
         await self.cog.roll_powerups.callback(

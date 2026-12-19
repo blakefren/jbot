@@ -559,6 +559,27 @@ class TestMysteryBoxReducer(unittest.TestCase):
         )
         self.assertNotIn("target_only", settlement.granted_items)
 
+    def test_settle_mystery_boxes_clears_inactive_ids_and_frees_heist(self):
+        cfg = make_config(
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+        )
+        reducer = DailyGameReducer(cfg)
+        standings = {"leader": 300, "dormant": 200, "trailer": 100}
+        daily_state = {"trailer": DailyPlayerState(is_correct=True)}
+
+        settlement = reducer.settle_mystery_boxes(
+            item_banks={"dormant": ["heist"]},
+            daily_state=daily_state,
+            inactive_ids={"dormant"},
+            standings_scores=standings,
+        )
+
+        self.assertEqual(settlement.item_banks["dormant"], [])
+        self.assertIn("dormant", settlement.cleared_banks)
+        self.assertEqual(settlement.granted_items["trailer"], "heist")
+        self.assertEqual(settlement.item_banks["trailer"], ["heist"])
+
 
 if __name__ == "__main__":
     unittest.main()

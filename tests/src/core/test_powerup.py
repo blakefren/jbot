@@ -2,6 +2,7 @@ import random
 import unittest
 
 from src.core.events import GuessContext, PowerUpOutcome, RestOutcome
+from src.core.state import DailyPlayerState
 from src.core.powerup import (
     ALREADY_PROTECTED_MESSAGE,
     PowerUpError,
@@ -379,6 +380,103 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertEqual(
             self.stack.data_manager.get_all_item_banks(), banks_after_first
         )
+
+    def test_settle_mystery_boxes_clears_inactive_heist_and_keeps_recent_holder(self):
+        # Configure 100% Heist for back of pack so we prove Heist is freed.
+        cfg = make_config(
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_mid="100,0,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+            item_bank_inactive_days=3,
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        # p1 (300) active leader, p2 (200) recently active holder (0 streak),
+        # p3 (100) dormant 0-streak Heist holder, p4 (50) trailing participant today.
+        self.stack.player_manager.get_or_create_player("p4", "Dave")
+        self.stack.player_manager.update_score("p4", 50)
+        self.stack.player_manager.set_streak("p2", 0)
+        self.stack.player_manager.set_streak("p3", 0)
+        self.stack.player_manager.set_item_bank("p2", ["shield"])
+        self.stack.player_manager.set_item_bank("p3", ["heist"])
+
+        # p2 had a guess 1 day ago (recent); p3 had a guess 5 days ago (inactive).
+        self.stack.data_manager.log_player_guess("p2", "Bob", self.qid, "wrong", False)
+        self.stack.data_manager.log_player_guess(
+            "p3", "Carol", self.qid, "wrong", False
+        )
+        self.stack.db.execute_update(
+            "UPDATE guesses SET guessed_at = datetime('now', '-1 day') WHERE player_id = ?",
+            ("p2",),
+        )
+        self.stack.db.execute_update(
+            "UPDATE guesses SET guessed_at = datetime('now', '-5 days') WHERE player_id = ?",
+            ("p3",),
+        )
+
+        # p4 participates today (no streak resets at all).
+        pm.daily_state["p4"] = DailyPlayerState(is_correct=True, guesses_count=1)
+
+        settlement = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(pm.get_player_bank("p3"), [])
+        self.assertIn("p3", settlement.cleared_banks)
+        self.assertEqual(pm.get_player_bank("p2"), ["shield"])
+        self.assertEqual(pm.get_player_bank("p4"), ["heist"])
+
+        # Idempotent on re-run.
+        banks_after = self.stack.data_manager.get_all_item_banks()
+        second = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(second.cleared_banks, [])
+        self.assertEqual(second.granted_items, {})
+        self.assertEqual(self.stack.data_manager.get_all_item_banks(), banks_after)
+
+    def test_roll_powerups_clears_inactive_heist_and_narrows_active_season(self):
+        cfg = make_config(
+            seasons_enabled=True,
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_mid="100,0,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+            item_bank_inactive_days=3,
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        today = self.stack.data_manager.get_today()
+        season_id = self.stack.data_manager.create_season(
+            "Test Season",
+            today.isoformat(),
+            today.isoformat(),
+        )
+        for pid in ("p1", "p2", "p3"):
+            self.stack.data_manager.initialize_player_season_score(pid, season_id)
+        self.stack.data_manager.update_season_score("p1", season_id, points=300)
+        self.stack.data_manager.update_season_score("p2", season_id, points=200)
+        self.stack.data_manager.update_season_score("p3", season_id, points=100)
+        # p1 & p3 active recently; p2 inactive with a stuck Heist.
+        self.stack.data_manager.log_player_guess("p1", "Alice", self.qid, "a", False)
+        self.stack.data_manager.log_player_guess("p3", "Carol", self.qid, "a", False)
+        self.stack.player_manager.set_item_bank("p2", ["heist"])
+
+        result = pm.roll_powerups(
+            scope="active_season",
+            daily_question_id=self.qid,
+            apply=True,
+            rng=random.Random(1),
+        )
+        # p2 excluded from active_season and its stuck Heist cleared; p3 rolls Heist.
+        self.assertEqual(result["eligible"], 2)
+        self.assertEqual(pm.get_player_bank("p2"), [])
+        self.assertEqual(pm.get_player_bank("p3"), ["heist"])
+        self.assertEqual(pm.get_player_bank("p1"), ["freebie"])
 
 
 if __name__ == "__main__":

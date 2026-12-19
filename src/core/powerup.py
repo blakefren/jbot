@@ -116,6 +116,9 @@ class PowerUpManager(BaseManager):
         self.emoji_boost = _config.get("JBOT_EMOJI_BOOST", "🚀")
         self.emoji_superboost = _config.get("JBOT_EMOJI_SUPERBOOST", "🌟")
         self.rest_multiplier = self.reducer.rest_multiplier
+        self.item_bank_inactive_days = int(
+            _config.get("JBOT_ITEM_BANK_INACTIVE_DAYS", "3") or "3"
+        )
         # Transient state for the day
         self.daily_state: dict[str, DailyPlayerState] = {}
 
@@ -924,6 +927,32 @@ class PowerUpManager(BaseManager):
 
         return public_msg, private_msg
 
+    def _today_participant_ids(self) -> set[str]:
+        """Return player IDs who have participated in today's round."""
+        return {
+            str(pid)
+            for pid, st in self.daily_state.items()
+            if self.reducer.has_acted_today(st)
+        }
+
+    def _inactive_bank_holder_ids(
+        self,
+        banks: dict[str, list[str]],
+        *,
+        recent_active_ids: set[str] | None = None,
+    ) -> set[str]:
+        """Return non-empty bank holders who have been inactive for >= N days."""
+        if self.item_bank_inactive_days <= 0:
+            return set()
+        if recent_active_ids is None:
+            recent_active_ids = self.data_manager.get_recent_active_player_ids(
+                days=self.item_bank_inactive_days
+            )
+        active = recent_active_ids | self._today_participant_ids()
+        return {
+            str(pid) for pid, bank in banks.items() if bank and str(pid) not in active
+        }
+
     def settle_mystery_boxes(
         self,
         streak_resets,
@@ -935,11 +964,13 @@ class PowerUpManager(BaseManager):
         banks = self.data_manager.get_all_item_banks()
         scores = self._standings_scores(all_players)
         already_granted = self.data_manager.get_item_grant_user_ids(daily_question_id)
+        inactive_ids = self._inactive_bank_holder_ids(banks)
 
         settlement = self.reducer.settle_mystery_boxes(
             banks,
             self.daily_state,
             streak_resets=streak_resets,
+            inactive_ids=inactive_ids,
             standings_scores=scores,
             already_granted=already_granted,
             rng=rng,
@@ -972,6 +1003,13 @@ class PowerUpManager(BaseManager):
         roll anyway (rotating full banks via the reducer).
         """
         all_players = self.player_manager.get_all_players()
+        recent_active_ids = (
+            self.data_manager.get_recent_active_player_ids(
+                days=self.item_bank_inactive_days
+            )
+            if self.item_bank_inactive_days > 0
+            else None
+        )
         if player_id is not None:
             pid = str(player_id)
             if pid not in all_players:
@@ -990,14 +1028,12 @@ class PowerUpManager(BaseManager):
                     season.season_id, limit=10000
                 )
                 target_ids = {str(s.player_id) for s in season_scores}
+                if recent_active_ids is not None:
+                    target_ids &= recent_active_ids | self._today_participant_ids()
             elif scope == "today_participants":
                 if daily_question_id is None:
                     return {"status": "error", "message": "No active daily question."}
-                target_ids = {
-                    str(pid)
-                    for pid, st in self.daily_state.items()
-                    if self.reducer.has_acted_today(st)
-                }
+                target_ids = self._today_participant_ids()
             else:
                 target_ids = {str(pid) for pid in all_players.keys()}
 
@@ -1016,8 +1052,17 @@ class PowerUpManager(BaseManager):
 
         banks = self.data_manager.get_all_item_banks()
         scores = self._standings_scores(all_players)
+        inactive_ids = self._inactive_bank_holder_ids(
+            banks, recent_active_ids=recent_active_ids
+        )
         already_granted = (
-            set() if force else {str(pid) for pid, bank in banks.items() if bank}
+            set()
+            if force
+            else {
+                str(pid)
+                for pid, bank in banks.items()
+                if bank and str(pid) not in inactive_ids
+            }
         )
         synthetic_state = {pid: DailyPlayerState(guesses_count=1) for pid in target_ids}
 
@@ -1025,12 +1070,13 @@ class PowerUpManager(BaseManager):
             banks,
             synthetic_state,
             streak_resets=(),
+            inactive_ids=inactive_ids,
             standings_scores=scores,
             already_granted=already_granted,
             rng=rng,
         )
 
-        if apply and settlement.granted_items:
+        if apply and (settlement.granted_items or settlement.cleared_banks):
             audit_dq_id = (
                 self.data_manager.get_previous_daily_question_id(daily_question_id)
                 if daily_question_id is not None

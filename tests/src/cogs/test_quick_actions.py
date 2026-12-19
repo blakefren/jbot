@@ -862,6 +862,7 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
             (today + timedelta(days=10)).isoformat(),
         )
         self.data_manager.initialize_player_season_score("111", season_id)
+        self.data_manager.log_powerup_usage("111", "rest", None, None)
 
         menu = AdminMenuView(self.bot)
         button = find_child(menu, "admin:roll_powerups")
@@ -894,6 +895,8 @@ class TestQuickActionConfirmationCallbacks(QuickActionTestCase):
         )
         self.data_manager.initialize_player_season_score("111", season_id)
         self.data_manager.initialize_player_season_score("222", season_id)
+        self.data_manager.log_powerup_usage("111", "rest", None, None)
+        self.data_manager.log_powerup_usage("222", "rest", None, None)
         self.data_manager.set_item_bank("111", ["boost"])
 
         view = RollPowerUpsView(self.bot)

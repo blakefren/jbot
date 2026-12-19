@@ -156,7 +156,7 @@ Every player who participated today (`DailyGameReducer.has_acted_today()`: solve
 
 `PowerUpManager.settle_mystery_boxes()` runs `DailyGameReducer.settle_mystery_boxes()` inside the end-of-day transaction, after streak resets:
 
-1. **Clear broken-streak banks**: Every player in `EndOfDayTransition.streak_resets` (💔) has `item_bank` cleared to `[]`.
+1. **Clear broken-streak and inactive banks**: Every player in `EndOfDayTransition.streak_resets` (💔) and every non-participating player with a non-empty bank who has not submitted a guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`) has `item_bank` cleared to `[]`.
 2. **Slide full participant queues**: Every participant at `len(item_bank) >= JBOT_ITEM_BANK_CAPACITY` pops `item_bank[0]` *before* any rolls (immediately freeing a Slot-1 Heist back into the pool).
 3. **Roll bottom-up**: Participants roll from lowest to highest standings score (ties by `player_id`) and append the item. Before each roll, if any bank holds `heist`, Heist's weight is zeroed and the remaining weights normalize.
 
@@ -180,6 +180,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 ### Bank lifecycle
 
+- **Inactivity expiry**: Players with a non-empty bank who have had no guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`; `0` disables) have their bank cleared to `[]` at end-of-day settlement (and before admin rolls), freeing a held 👑 Heist even if their streak was already `0`.
 - **Season rollover**: `DataManager.reset_all_player_season_scores()` resets every bank to `[]`. Day 1 is a pure trivia qualifying round; the first rolls happen at the end of Day 1.
 - **Question skip**: The morning snapshot in `daily_player_states.item_bank` is restored by `DataManager.rollback_question_day()`, undoing every use/discard on the skipped question.
 - **Discard**: Pops Slot 1 with zero points and no replacement; logs `discard:<item>`; private confirmation only.
@@ -319,6 +320,7 @@ The `DailyGameSimulator` replays `powerup_usage` rows interleaved with guesses u
 | `JBOT_REST_MULTIPLIER` | `0.1` | Multiplier a rest adds for the 1st-ranked player |
 | `JBOT_REST_MULTIPLIER_BOTTOM` | `0.5` | Multiplier a rest adds for the last-ranked player |
 | `JBOT_ITEM_BANK_CAPACITY` | `2` | FIFO bank slots per player |
+| `JBOT_ITEM_BANK_INACTIVE_DAYS` | `3` | Days without a guess or power-up before an idle bank is emptied (`0` disables) |
 | `JBOT_FREEBIE_BONUS` | `10` | Flat Freebie points |
 | `JBOT_SHIELD_UNATTACKED_BONUS` | `10` | End-of-day payout for an unattacked Shield holder who solved |
 | `JBOT_PICKPOCKET_RATIO` | `0.20` | Share of target `ordinary_points` taken by Pickpocket |

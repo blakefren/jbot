@@ -46,7 +46,7 @@ Players have as much control as possible within each day. Guesses are unlimited 
 
 ### 6. Fresh, scarce items (no hoarding)
 
-Each player holds at most **2 items** in a FIFO queue (Active → On Deck). A new drop pushes the oldest unused item off the front, so every item gets about two days of shelf life. Banks clear when a streak breaks, and reset each season. This keeps casual players' banks fresh, prevents stockpiling rare items for a month-end blitz, and makes "use it or lose it" a daily consideration.
+Each player holds at most **2 items** in a FIFO queue (Active → On Deck). A new drop pushes the oldest unused item off the front, so every item gets about two days of shelf life. Banks clear when a streak breaks, after `JBOT_ITEM_BANK_INACTIVE_DAYS` (default `3`) days of inactivity, and at each season reset. This keeps casual players' banks fresh, prevents dormant accounts from sitting on a Heist, prevents stockpiling rare items for a month-end blitz, and makes "use it or lose it" a daily consideration.
 
 ### 7. No timing manipulation (Early ≡ Late)
 
@@ -122,7 +122,7 @@ A streak counts consecutive days with at least one correct answer. Missing a day
 Streaks play multiple roles simultaneously:
 
 - **Scoring engine**: The soft-capped streak bonus adds points every day while naturally rubber-banding runaway leaders.
-- **Item bank lifeline**: Breaking a streak (💔) empties the player's item bank, so dormant accounts can't sit on a Heist.
+- **Item bank lifeline**: Breaking a streak (💔) or going inactive for `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`) empties the player's item bank, so dormant accounts — even at a 0 streak — can't sit on a Heist.
 - **Attack surface**: Long-streak players earn larger daily point totals, making them lucrative steal targets.
 - **Rest protection**: Players can freeze their streak for a day to avoid a reset and earn a rank-scaled, steal-immune multiplier on their next solve.
 

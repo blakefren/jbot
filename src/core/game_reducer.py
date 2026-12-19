@@ -569,10 +569,11 @@ class DailyGameReducer:
         standings_scores: Mapping[str, int] | None = None,
         already_granted: AbstractSet[str] | Mapping[str, str] = (),
         rng=None,
+        inactive_ids: AbstractSet[str] = (),
     ) -> MysteryBoxSettlement:
         """Run the deterministic 3-step 8:00 PM Mystery Box bank settlement.
 
-        Step 1: Clear broken-streak (💔) banks to [].
+        Step 1: Clear broken-streak (💔) and inactive banks to [].
         Step 2: Slide full (>= capacity) participant queues off the front.
         Step 3: Roll 1 Mystery Box per active participant bottom-up, enforcing
                 at most 1 'heist' across all banks.
@@ -585,13 +586,14 @@ class DailyGameReducer:
                 banks.setdefault(str(pid), [])
 
         reset_ids = {str(uid) for uid in streak_resets}
+        inactive_set = {str(uid) for uid in inactive_ids}
         skip_ids = {str(uid) for uid in already_granted}
         cleared_banks: list[str] = []
         rotated_out: dict[str, str] = {}
         granted_items: dict[str, str] = {}
 
-        # Step 1: Clear broken-streak banks (preventing dormant accounts holding Heist).
-        for pid in sorted(reset_ids):
+        # Step 1: Clear broken-streak and inactive banks (preventing dormant accounts holding Heist).
+        for pid in sorted(reset_ids | inactive_set):
             if pid in skip_ids:
                 continue
             if banks.get(pid):
