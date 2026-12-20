@@ -1191,6 +1191,53 @@ class TestGameRunner(GameRunnerTestBase):
         self.assertIn("🧠", self._line(leaderboard, "Alice"))
         self.assertNotIn("🧠", self._line(leaderboard, "Bob"))
 
+        # Alice should have the brain emoji, Bob should not
+        self.assertIn("🧠", self._line(leaderboard, "Alice"))
+        self.assertNotIn("🧠", self._line(leaderboard, "Bob"))
+
+    def test_get_scores_leaderboard_rank_arrows_evening_only(self):
+        """Evening leaderboard shows ▲/▼ from start-of-day snapshot; morning does not."""
+        daily_question_id = self._activate_question()
+        # Start of day: Alice #1 (100), Bob #2 (80)
+        self._add_player("1", "Alice", score=100, guess_for=daily_question_id)
+        self._add_player("2", "Bob", score=80, guess_for=daily_question_id)
+        self.data_manager.create_daily_snapshot(daily_question_id)
+        # During the day: Bob overtakes Alice.
+        self.db.execute_update("UPDATE players SET score = ? WHERE id = ?", (120, "2"))
+
+        morning_lb = self.game_runner.get_scores_leaderboard(show_daily_bonuses=False)
+        self.assertNotIn("▲", morning_lb)
+        self.assertNotIn("▼", morning_lb)
+
+        evening_lb = self.game_runner.get_scores_leaderboard(show_daily_bonuses=True)
+        self.assertTrue(self._line(evening_lb, "Bob").startswith(" 1▲ Bob"))
+        self.assertTrue(self._line(evening_lb, "Alice").startswith(" 2▼ Alice"))
+
+    def test_format_season_leaderboard_rank_arrows_evening_only(self):
+        """Season evening leaderboard shows ▲/▼ using season_points snapshot."""
+        daily_question_id = self._activate_question()
+        season_id = self._create_season(-5, 20)
+        season = self.data_manager.get_season_by_id(season_id)
+        self._add_player("1", "Alice", score=500, guess_for=daily_question_id)
+        self._add_player("2", "Bob", score=100, guess_for=daily_question_id)
+        self.data_manager.update_season_score("1", season.season_id, points=100)
+        self.data_manager.update_season_score("2", season.season_id, points=80)
+        self.data_manager.create_daily_snapshot(daily_question_id)
+        # Bob overtakes Alice in season points today.
+        self.data_manager.update_season_score("2", season.season_id, points=120)
+
+        morning_lb = self.game_runner.format_season_leaderboard(
+            season, show_daily_bonuses=False
+        )
+        self.assertNotIn("▲", morning_lb)
+        self.assertNotIn("▼", morning_lb)
+
+        evening_lb = self.game_runner.format_season_leaderboard(
+            season, show_daily_bonuses=True
+        )
+        self.assertTrue(self._line(evening_lb, "Bob").startswith(" 1▲ Bob"))
+        self.assertTrue(self._line(evening_lb, "Alice").startswith(" 2▼ Alice"))
+
     def test_handle_guess_no_question(self):
         self.game_runner.daily_q = None
         self.assertEqual(

@@ -1,6 +1,12 @@
 import unittest
 
-from src.core.leaderboard import LeaderboardRenderer, LeaderboardRow
+from src.core.leaderboard import (
+    LeaderboardRenderer,
+    LeaderboardRow,
+    RANK_DOWN_SYMBOL,
+    RANK_UP_SYMBOL,
+    compute_rank_deltas,
+)
 
 
 def make_renderer():
@@ -199,3 +205,93 @@ class TestLeaderboardRendererBadgeColumn(unittest.TestCase):
         result = make_renderer().render(rows, show_badges=True)
         # The separator should include the badge divider (---------- at min)
         self.assertIn("----------", result)
+
+
+class TestComputeRankDeltas(unittest.TestCase):
+    def test_moved_up_and_down(self):
+        previous = {"a": 100, "b": 200, "c": 300}
+        current = {"a": 400, "b": 200, "c": 300}
+        deltas = compute_rank_deltas(current, previous)
+        self.assertEqual(deltas["a"], 2)  # 3 -> 1
+        self.assertEqual(deltas["c"], -1)  # 1 -> 2
+        self.assertEqual(deltas["b"], -1)  # 2 -> 3
+
+    def test_unchanged_is_zero(self):
+        previous = {"a": 300, "b": 200}
+        current = {"a": 350, "b": 250}
+        deltas = compute_rank_deltas(current, previous)
+        self.assertEqual(deltas, {"a": 0, "b": 0})
+
+    def test_tie_entering_and_breaking(self):
+        # Entering a tie: Alice stays #1, Bob moves from #2 to #1.
+        deltas = compute_rank_deltas(
+            current_scores={"a": 100, "b": 100},
+            previous_scores={"a": 100, "b": 90},
+        )
+        self.assertEqual(deltas["a"], 0)
+        self.assertEqual(deltas["b"], 1)
+
+        # Breaking a tie: Alice stays #1, Bob drops from #1 to #2.
+        deltas = compute_rank_deltas(
+            current_scores={"a": 110, "b": 100},
+            previous_scores={"a": 100, "b": 100},
+        )
+        self.assertEqual(deltas["a"], 0)
+        self.assertEqual(deltas["b"], -1)
+
+    def test_new_player_omitted_but_shifts_existing(self):
+        deltas = compute_rank_deltas(
+            current_scores={"a": 100, "b": 200, "new": 300},
+            previous_scores={"a": 100, "b": 200},
+        )
+        self.assertNotIn("new", deltas)
+        self.assertEqual(deltas["b"], -1)  # 1 -> 2
+        self.assertEqual(deltas["a"], -1)  # 2 -> 3
+
+    def test_inactive_snapshot_player_ignored(self):
+        deltas = compute_rank_deltas(
+            current_scores={"a": 100, "b": 50},
+            previous_scores={"inactive": 999, "a": 100, "b": 50},
+        )
+        self.assertEqual(deltas, {"a": 0, "b": 0})
+
+    def test_empty_previous_returns_empty(self):
+        self.assertEqual(compute_rank_deltas({"a": 100}, {}), {})
+
+
+class TestLeaderboardRendererRankChanges(unittest.TestCase):
+    def test_hidden_by_default(self):
+        rows = [
+            LeaderboardRow("Alice", 200, rank_delta=1),
+            LeaderboardRow("Bob", 100, rank_delta=-1),
+        ]
+        result = make_renderer().render(rows)
+        self.assertNotIn(RANK_UP_SYMBOL, result)
+        self.assertNotIn(RANK_DOWN_SYMBOL, result)
+        lines = result.strip("`").strip().splitlines()
+        self.assertTrue(lines[0].startswith("🏆 Player"))
+        self.assertTrue(lines[1].startswith("-- "))
+
+    def test_arrows_rendered_after_rank_with_alignment(self):
+        rows = [
+            LeaderboardRow("Alice", 300, rank_delta=2),
+            LeaderboardRow("Bob", 200, rank_delta=0),
+            LeaderboardRow("Charlie", 100, rank_delta=-1),
+        ]
+        result = make_renderer().render(rows, show_rank_changes=True)
+        lines = result.strip("`").strip().splitlines()
+        self.assertTrue(lines[0].startswith("🏆  Player"))
+        self.assertTrue(lines[1].startswith("--- "))
+        self.assertTrue(lines[2].startswith(f" 1{RANK_UP_SYMBOL} Alice"))
+        self.assertTrue(lines[3].startswith(" 2  Bob"))
+        self.assertTrue(lines[4].startswith(f" 3{RANK_DOWN_SYMBOL} Charlie"))
+
+    def test_tied_row_keeps_arrow_with_blank_rank(self):
+        rows = [
+            LeaderboardRow("Alice", 300, rank_delta=0),
+            LeaderboardRow("Bob", 300, rank_delta=1),
+        ]
+        result = make_renderer().render(rows, show_rank_changes=True)
+        lines = result.strip("`").strip().splitlines()
+        self.assertTrue(lines[2].startswith(" 1  Alice"))
+        self.assertTrue(lines[3].startswith(f"  {RANK_UP_SYMBOL} Bob"))

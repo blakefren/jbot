@@ -20,7 +20,11 @@ from src.core.answer_checker import AnswerChecker
 from src.core.base_manager import serialize_game_action
 from src.core.utils import parse_timestamp
 from src.core.season_manager import SeasonManager
-from src.core.leaderboard import LeaderboardRow, LeaderboardRenderer
+from src.core.leaderboard import (
+    LeaderboardRow,
+    LeaderboardRenderer,
+    compute_rank_deltas,
+)
 
 
 class _QuestionSetupFailed(Exception):
@@ -798,6 +802,16 @@ class GameRunner:
 
         badge_map = self._build_daily_badges(self.daily_question_id, show_daily_bonuses)
 
+        rank_deltas: dict[str, int] = {}
+        show_rank_changes = False
+        if show_daily_bonuses and self.daily_question_id:
+            snapshot = self.data_manager.get_daily_snapshot(self.daily_question_id)
+            if snapshot:
+                current_scores = {p["id"]: p["score"] for p in player_scores}
+                previous_scores = {pid: p.score for pid, p in snapshot.items()}
+                rank_deltas = compute_rank_deltas(current_scores, previous_scores)
+                show_rank_changes = bool(rank_deltas)
+
         rows = []
         for player in player_scores:
             pid = player["id"]
@@ -811,6 +825,7 @@ class GameRunner:
                     broken_streak=broken_streaks.get(pid, 0),
                     grace_streak=grace_streaks.get(pid, 0),
                     badges=badges,
+                    rank_delta=rank_deltas.get(pid, 0),
                 )
             )
 
@@ -819,6 +834,7 @@ class GameRunner:
         return renderer.render(
             rows,
             show_badges=show_daily_bonuses,
+            show_rank_changes=show_rank_changes,
             streak_emoji=self.config.get("JBOT_EMOJI_STREAK"),
             broken_streak_emoji=self.config.get("JBOT_EMOJI_STREAK_BROKEN", "💔"),
             grace_streak_emoji=self.config.get("JBOT_EMOJI_STREAK_GRACE", "🧊"),
@@ -847,6 +863,19 @@ class GameRunner:
 
         badge_map = self._build_daily_badges(self.daily_question_id, show_daily_bonuses)
 
+        rank_deltas: dict[str, int] = {}
+        show_rank_changes = False
+        if show_daily_bonuses and self.daily_question_id:
+            snapshot = self.data_manager.get_daily_snapshot(self.daily_question_id)
+            if snapshot:
+                current_scores = {
+                    score_entry.player_id: score_entry.points
+                    for score_entry, _ in entries
+                }
+                previous_scores = {pid: p.season_score for pid, p in snapshot.items()}
+                rank_deltas = compute_rank_deltas(current_scores, previous_scores)
+                show_rank_changes = bool(rank_deltas)
+
         rows = []
         for score_entry, player_name in entries:
             name = self._resolve_guild_name(score_entry.player_id, player_name, guild)
@@ -869,6 +898,7 @@ class GameRunner:
                     broken_streak=broken,
                     grace_streak=grace,
                     badges=badges,
+                    rank_delta=rank_deltas.get(pid, 0),
                 )
             )
 
@@ -876,6 +906,7 @@ class GameRunner:
         lb_table = renderer.render(
             rows,
             show_badges=show_daily_bonuses,
+            show_rank_changes=show_rank_changes,
             streak_emoji=self.config.get("JBOT_EMOJI_STREAK"),
             broken_streak_emoji=self.config.get("JBOT_EMOJI_STREAK_BROKEN", "💔"),
             grace_streak_emoji=self.config.get("JBOT_EMOJI_STREAK_GRACE", "🧊"),

@@ -11,6 +11,44 @@ from dataclasses import dataclass
 # Discord renders most game emoji at 2 display-character widths.
 EMOJI_DISPLAY_WIDTH = 2
 
+RANK_UP_SYMBOL = "▲"
+RANK_DOWN_SYMBOL = "▼"
+
+
+def compute_rank_deltas(
+    current_scores: dict[str, int], previous_scores: dict[str, int]
+) -> dict[str, int]:
+    """
+    Compare current ranks against previous ranks (competition ranking: 1, 1, 3).
+
+    Returns {player_id: prev_rank - current_rank} for players present in both
+    mappings (positive = moved up, negative = moved down, 0 = unchanged).
+    Previous ranks are computed only over players present in current_scores so
+    inactive players outside the displayed leaderboard don't skew deltas.
+    """
+
+    def _ranks(scores: dict[str, int]) -> dict[str, int]:
+        ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+        ranks: dict[str, int] = {}
+        rank = 0
+        last_score = None
+        for i, (pid, score) in enumerate(ranked):
+            if score != last_score:
+                rank = i + 1
+                last_score = score
+            ranks[pid] = rank
+        return ranks
+
+    common_prev = {
+        pid: previous_scores[pid] for pid in current_scores if pid in previous_scores
+    }
+    if not common_prev:
+        return {}
+
+    prev_ranks = _ranks(common_prev)
+    curr_ranks = _ranks(current_scores)
+    return {pid: prev_ranks[pid] - curr_ranks[pid] for pid in common_prev}
+
 
 @dataclass
 class LeaderboardRow:
@@ -24,6 +62,7 @@ class LeaderboardRow:
         0  # >0 → show grace emoji; streak safe tonight due to grace period
     )
     badges: str = ""  # pre-joined emoji string; "" → no badges column entry
+    rank_delta: int = 0  # >0 → moved up (▲), <0 → moved down (▼), 0 → blank
 
 
 class LeaderboardRenderer:
@@ -45,6 +84,7 @@ class LeaderboardRenderer:
         self,
         rows: list[LeaderboardRow],
         show_badges: bool = False,
+        show_rank_changes: bool = False,
         streak_emoji: str = "🔥",
         broken_streak_emoji: str = "💔",
         grace_streak_emoji: str = "🧊",
@@ -74,12 +114,14 @@ class LeaderboardRenderer:
         # --- header ---
         # Right-align the streak emoji header within the streak column width.
         streak_head = " " * max(0, streak_width - EMOJI_DISPLAY_WIDTH) + streak_emoji
-        header = f"🏆 {'Player':<{name_width}} {'pts':>{score_width}} {streak_head}"
+        rank_pad = " " if show_rank_changes else ""
+        header = f"🏆{rank_pad} {'Player':<{name_width}} {'pts':>{score_width}} {streak_head}"
         if show_badges:
             header += " Badges"
 
         # --- separator ---
-        sep = f"-- {'-' * name_width} {'-' * score_width} {'-' * streak_width}"
+        rank_sep = "---" if show_rank_changes else "--"
+        sep = f"{rank_sep} {'-' * name_width} {'-' * score_width} {'-' * streak_width}"
         if show_badges:
             sep += " ----------"
 
@@ -105,11 +147,21 @@ class LeaderboardRenderer:
             else:
                 streak_str = " " * streak_width
 
+            if show_rank_changes:
+                if row.rank_delta > 0:
+                    arrow = RANK_UP_SYMBOL
+                elif row.rank_delta < 0:
+                    arrow = RANK_DOWN_SYMBOL
+                else:
+                    arrow = " "
+            else:
+                arrow = ""
+
             is_tied = i > 0 and row.score == rows[i - 1].score
             if is_tied:
-                line = f"{'':>2} {name:<{name_width}} {'':>{score_width}} {streak_str}"
+                line = f"{'':>2}{arrow} {name:<{name_width}} {'':>{score_width}} {streak_str}"
             else:
-                line = f"{rank:>2} {name:<{name_width}} {row.score:>{score_width}} {streak_str}"
+                line = f"{rank:>2}{arrow} {name:<{name_width}} {row.score:>{score_width}} {streak_str}"
 
             if show_badges:
                 line += f" {row.badges}"
