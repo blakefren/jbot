@@ -10,6 +10,7 @@ Examples:
 """
 
 import argparse
+from datetime import date
 import json
 import logging
 import os
@@ -20,10 +21,14 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, project_root)
 
 from data.readers.question_selector import QuestionSelector
-from data.readers.question_source import SuccotashQuestionSource
+from data.readers.question_source import (
+    SuccotashQuestionSource,
+    resolve_news_topic,
+)
 from src.cfg.main import ConfigReader
 from src.core.answer_checker import AnswerChecker
 from src.core.gemini_manager import DEFAULT_GEMINI_MODEL, GeminiManager
+from src.core.guess_display import format_question_source
 from src.core.succotash_client import (
     DEFAULT_POLL_TIMEOUT_SECONDS,
     SuccotashClient,
@@ -61,8 +66,11 @@ def _print_question(
     checker: AnswerChecker | None = None,
     target: str | None = None,
     draw_source: str | None = None,
+    period_label: str | None = None,
 ) -> None:
-    q = source.to_question(raw_q, target=target, draw_source=draw_source)
+    q = source.to_question(
+        raw_q, target=target, draw_source=draw_source, period_label=period_label
+    )
     print("=" * 80)
     print(
         f"[{idx}] id={raw_q.id} | tier={raw_q.difficulty_tier} "
@@ -100,6 +108,10 @@ def _print_question(
         hint_ms = (time.monotonic() - t0) * 1000
         print(f"Hint:      {hint or '<none>'} ({hint_ms:.0f} ms)")
 
+    if checker is not None or selector is not None:
+        print("\n--- Source Button Preview ---")
+        print(format_question_source(q))
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -115,6 +127,16 @@ def main() -> int:
         "--draw",
         action="store_true",
         help="Run POST /v1/questions/draw (and poll job on 202).",
+    )
+    parser.add_argument(
+        "--news",
+        action="store_true",
+        help="Draw using the rolling news topic resolver (implies --draw).",
+    )
+    parser.add_argument(
+        "--date",
+        default=None,
+        help="Override target date (YYYY-MM-DD) when using --news.",
     )
     parser.add_argument(
         "--difficulty",
@@ -165,7 +187,8 @@ def main() -> int:
         return 1
     base_url = config.get_succotash_api_url()
 
-    run_stats = args.stats or (not args.browse and not args.draw)
+    run_draw = args.draw or args.news
+    run_stats = args.stats or (not args.browse and not run_draw)
     difficulty = _parse_difficulty(args.difficulty)
 
     selector = None
@@ -181,8 +204,14 @@ def main() -> int:
             )
 
     with SuccotashClient(api_key=api_key, base_url=base_url) as client:
+        source_mode = "news" if args.news else "bank"
         source = SuccotashQuestionSource(
-            "calibration", 0.0, client, difficulty=difficulty
+            "calibration",
+            0.0,
+            client,
+            mode=source_mode,
+            difficulty=difficulty,
+            category_prefix="In the News" if args.news else None,
         )
 
         if run_stats:
@@ -210,11 +239,21 @@ def main() -> int:
             for idx, raw_q in enumerate(questions, start=1):
                 _print_question(idx, raw_q, source, selector=selector, checker=checker)
 
-        if args.draw:
+        if run_draw:
+            draw_topic = args.topic
+            period_label = None
+            if args.news:
+                ref_date = date.fromisoformat(args.date) if args.date else date.today()
+                draw_topic, period_label = resolve_news_topic(ref_date)
+                print(
+                    f"\nResolved news topic for {ref_date.isoformat()}: "
+                    f"{draw_topic!r} (period: {period_label})"
+                )
+
             t0 = time.monotonic()
             try:
                 draw = client.draw_questions(
-                    topic=args.topic,
+                    topic=draw_topic,
                     article=args.article,
                     featured_date=args.featured_date,
                     category=args.category,
@@ -264,8 +303,9 @@ def main() -> int:
                     source,
                     selector=selector,
                     checker=checker,
-                    target=draw.target,
+                    target=draw.target or draw_topic,
                     draw_source=draw.source,
+                    period_label=period_label,
                 )
 
     return 0

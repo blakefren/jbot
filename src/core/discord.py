@@ -8,7 +8,12 @@ from zoneinfo import ZoneInfo
 
 
 from src.cfg.main import ConfigReader
-from src.cogs.quick_actions import EveningActionView, GameActionView
+from src.cogs.quick_actions import (
+    EveningActionView,
+    GameActionView,
+    SourceCitationButton,
+)
+from src.core.guess_display import has_question_citation
 import sys
 
 # Add the project root to the Python path
@@ -159,9 +164,10 @@ class DiscordBot(commands.Bot):
         else:
             logging.info("Bot reconnected.")
 
-        # Register persistent views for buttons
+        # Register persistent views and dynamic items for buttons
         self.add_view(GameActionView(self))
         self.add_view(EveningActionView(self))
+        self.add_dynamic_items(SourceCitationButton)
 
         # Start the tasks
         if not self.prepare_daily_question_task.is_running():
@@ -583,7 +589,14 @@ class DiscordBot(commands.Bot):
             view = None
             if sub.is_channel:
                 if view_class is not None:
-                    view = view_class(self)
+                    if (
+                        view_class is EveningActionView
+                        and has_question_citation(self.game.daily_q)
+                        and self.game.question_db_id is not None
+                    ):
+                        view = view_class(self, question_db_id=self.game.question_db_id)
+                    else:
+                        view = view_class(self)
                 elif include_answer_button:
                     view = GameActionView(self)
 

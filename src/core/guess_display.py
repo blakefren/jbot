@@ -193,3 +193,41 @@ def truncate_discord_text(text: str, limit: int) -> str:
         result.append(char)
         remaining -= size
     return "".join(result) + suffix
+
+
+def has_question_citation(question) -> bool:
+    """Return True if the question carries source citation metadata."""
+    metadata = getattr(question, "metadata", None) or {}
+    return bool(
+        (metadata.get("section_url") or "").strip()
+        or (metadata.get("verbatim_quote") or "").strip()
+        or (metadata.get("article_title") or "").strip()
+    )
+
+
+def format_question_source(question) -> str:
+    """Format an ephemeral source citation card from a question's metadata."""
+    metadata = getattr(question, "metadata", None) or {}
+    article_title = str(metadata.get("article_title") or "").strip()
+    section_title = str(metadata.get("section_title") or "").strip()
+    section_url = str(metadata.get("section_url") or "").strip()
+    verbatim_quote = str(metadata.get("verbatim_quote") or "").strip()
+
+    if not (article_title or section_url or verbatim_quote):
+        return "No source citation is available for this question."
+
+    lines = ["📖 **Source**"]
+    if article_title and section_title:
+        lines.append(f"**{article_title}** — {section_title}")
+    elif article_title:
+        lines.append(f"**{article_title}**")
+    elif section_title:
+        lines.append(f"**{section_title}**")
+
+    if verbatim_quote:
+        lines.append(f'> "{verbatim_quote}"')
+
+    if section_url:
+        lines.append(f"\n🔗 [Read on Wikipedia](<{section_url}>)")
+
+    return truncate_discord_text("\n".join(lines), 2000)

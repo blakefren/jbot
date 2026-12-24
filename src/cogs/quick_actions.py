@@ -1,11 +1,13 @@
 import asyncio
 import discord
 import logging
+import re
 from src.cfg.main import ConfigReader
 from src.core.guess_display import (
     ALREADY_SOLVED_MESSAGE,
     format_answer_correction_applied,
     format_answer_correction_preview,
+    format_question_source,
     is_answer_revealed,
     process_guess,
 )
@@ -1066,12 +1068,72 @@ class GameActionView(discord.ui.View):
         await _handle_admin_button(self.bot, interaction)
 
 
-class EveningActionView(discord.ui.View):
-    """Persistent view for the evening message with the Admin button."""
+class SourceCitationButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"trivia:evening:source:(?P<question_id>\d+)",
+):
+    """Persistent button showing an ephemeral source citation for a revealed question."""
 
-    def __init__(self, bot):
+    def __init__(self, question_db_id: int, bot=None):
+        super().__init__(
+            discord.ui.Button(
+                label="📖 Source",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"trivia:evening:source:{int(question_db_id)}",
+            )
+        )
+        self.question_db_id = int(question_db_id)
+        self._bot = bot
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Button,
+        match: re.Match[str],
+    ) -> "SourceCitationButton":
+        return cls(int(match["question_id"]), bot=interaction.client)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot = self._bot or interaction.client
+        # Never leak source metadata for a currently active, unrevealed question.
+        if (
+            bot.game.daily_q is not None
+            and bot.game.question_db_id == self.question_db_id
+            and not is_answer_revealed(bot)
+        ):
+            await interaction.response.send_message(
+                "Source details unlock once the answer is revealed.",
+                ephemeral=True,
+            )
+            return
+
+        question = bot.data_manager.get_question_by_id(self.question_db_id)
+        if not question:
+            await interaction.response.send_message(
+                "No source citation is available for this question.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_message(
+            format_question_source(question),
+            ephemeral=True,
+        )
+
+
+class EveningActionView(discord.ui.View):
+    """Persistent view for the evening message with optional Source and Admin buttons."""
+
+    def __init__(self, bot, question_db_id: int | None = None):
         super().__init__(timeout=None)  # No timeout for persistence
         self.bot = bot
+        if question_db_id is not None:
+            # Place Source to the left of Admin so Admin stays rightmost.
+            admin_btn = self.admin_button
+            self.remove_item(admin_btn)
+            self.add_item(SourceCitationButton(question_db_id, bot=bot))
+            self.add_item(admin_btn)
 
     @discord.ui.button(
         label="⚙️ Admin",

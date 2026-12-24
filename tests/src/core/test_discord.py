@@ -12,7 +12,11 @@ project_root = os.path.abspath(
 sys.path.insert(0, project_root)
 
 from data.readers.question import Question
-from src.cogs.quick_actions import EveningActionView, GameActionView
+from src.cogs.quick_actions import (
+    EveningActionView,
+    GameActionView,
+    SourceCitationButton,
+)
 from src.core.discord import (
     DiscordBot,
     AUTO_SKIP_TIME,
@@ -282,6 +286,7 @@ class TestDiscordBotTasks(DiscordBotTestCase):
                 call(evening_view_class.return_value),
             ]
         )
+        self.bot.add_dynamic_items.assert_called_once_with(SourceCitationButton)
         for task_name in task_names:
             getattr(self.bot, task_name).start.assert_called_once()
         self.assertEqual(self.game.daily_q.question, "What is 2 + 2?")
@@ -889,8 +894,51 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         self.assertIsNone(by_target[1][0].kwargs["view"])
         self.assertIsNone(by_target[1][1].kwargs["view"])
         # Channel subscriber gets EveningActionView on evening content, None on leaderboard
-        self.assertIsInstance(by_target[2][0].kwargs["view"], EveningActionView)
+        evening_view = by_target[2][0].kwargs["view"]
+        self.assertIsInstance(evening_view, EveningActionView)
+        # Non-cited questions keep only the Admin button (no clutter)
+        self.assertEqual(
+            [c.custom_id for c in evening_view.children if hasattr(c, "custom_id")],
+            ["trivia:evening:admin"],
+        )
         self.assertIsNone(by_target[2][1].kwargs["view"])
+
+    async def test_send_daily_message_with_evening_view_adds_source_button_for_cited_question(
+        self,
+    ):
+        cited_q = Question(
+            "Cited Q?",
+            "Cited A",
+            "SCIENCE",
+            200,
+            data_source="succotash:succotash_easy",
+            metadata={
+                "article_title": "Mars",
+                "section_url": "https://en.wikipedia.org/wiki/Mars",
+            },
+            external_id="uuid-mars",
+        )
+        self.stack.question_selector.get_random_question.return_value = cited_q
+        self.game.reset_daily_question()
+        self._subscribe(Subscriber(sub_id=2, is_channel=True, display_name="Channel1"))
+        self.bot.config.get.return_value = None
+        self.bot.send_message = AsyncMock()
+
+        await self.bot._send_daily_message_to_all_subscribers(
+            MagicMock(return_value="Evening Content"),
+            "evening_message",
+            view_class=EveningActionView,
+        )
+
+        evening_view = self.bot.send_message.await_args.kwargs["view"]
+        self.assertIsInstance(evening_view, EveningActionView)
+        self.assertEqual(
+            [c.custom_id for c in evening_view.children if hasattr(c, "custom_id")],
+            [
+                f"trivia:evening:source:{self.game.question_db_id}",
+                "trivia:evening:admin",
+            ],
+        )
 
     async def test_on_message_ignore_bot(self):
         """Test that on_message ignores messages from the bot itself."""

@@ -17,6 +17,7 @@ from src.cogs.quick_actions import (
     RestConfirmationView,
     RollPowerUpsView,
     SkipConfirmationView,
+    SourceCitationButton,
     StealTargetSelectView,
 )
 from src.core.guess_display import ALREADY_SOLVED_MESSAGE
@@ -1036,6 +1037,94 @@ class TestEveningActionView(QuickActionTestCase):
         admin.response.send_message.assert_called_once()
         self.assertIsInstance(
             admin.response.send_message.call_args.kwargs["view"], AdminMenuView
+        )
+
+    async def test_view_with_question_db_id_places_source_before_admin(self):
+        view = EveningActionView(self.bot, question_db_id=42)
+        custom_ids = [
+            item.custom_id for item in view.children if hasattr(item, "custom_id")
+        ]
+        self.assertEqual(
+            custom_ids, ["trivia:evening:source:42", "trivia:evening:admin"]
+        )
+        self.assertEqual(
+            find_child(view, "trivia:evening:source:42").item.label, "📖 Source"
+        )
+
+    async def test_source_citation_button_shows_ephemeral_source_after_reveal_and_next_day(
+        self,
+    ):
+        cited_q = Question(
+            "Which studio distributed Star Wars?",
+            "20th Century Fox",
+            "FILM HISTORY",
+            200,
+            data_source="succotash:succotash_easy",
+            metadata={
+                "article_title": "Star Wars (film)",
+                "section_title": "Production > Development",
+                "verbatim_quote": "20th Century Fox agreed to finance the film.",
+                "section_url": "https://en.wikipedia.org/wiki/Star_Wars_(film)#Development",
+            },
+            external_id="uuid-sw-1",
+        )
+        self.stack.question_selector.get_random_question.return_value = cited_q
+        self.game.reset_daily_question()
+        cited_db_id = self.game.question_db_id
+
+        # While still active and unrevealed, clicking Source refuses to leak spoilers.
+        unrevealed = AsyncMock()
+        unrevealed.client = self.bot
+        btn = SourceCitationButton(cited_db_id, bot=self.bot)
+        await btn.callback(unrevealed)
+        unrevealed.response.send_message.assert_awaited_once_with(
+            "Source details unlock once the answer is revealed.", ephemeral=True
+        )
+
+        # After evening reveal ends the day, Source button serves the exact citation.
+        self.game.end_daily_game()
+        match = btn.template.match(f"trivia:evening:source:{cited_db_id}")
+        self.assertIsNotNone(match)
+        click = AsyncMock()
+        click.client = self.bot
+        rehydrated = await SourceCitationButton.from_custom_id(
+            click, MagicMock(), match
+        )
+        await rehydrated.callback(click)
+        click.response.send_message.assert_awaited_once()
+        content = click.response.send_message.call_args.args[0]
+        self.assertTrue(click.response.send_message.call_args.kwargs["ephemeral"])
+        self.assertIn("**Star Wars (film)** — Production > Development", content)
+        self.assertIn("20th Century Fox agreed to finance the film.", content)
+        self.assertIn(
+            "<https://en.wikipedia.org/wiki/Star_Wars_(film)#Development>", content
+        )
+
+        # Even after a new question starts the next day, the old button still shows
+        # the old question's citation and never leaks the active question.
+        next_q = Question(
+            "Next day secret?",
+            "Secret",
+            "SECRET",
+            100,
+            metadata={"article_title": "Top Secret Article"},
+        )
+        self.stack.question_selector.get_random_question.return_value = next_q
+        self.game.reset_daily_question()
+        next_day_click = AsyncMock()
+        next_day_click.client = self.bot
+        await rehydrated.callback(next_day_click)
+        next_day_text = next_day_click.response.send_message.call_args.args[0]
+        self.assertIn("Star Wars (film)", next_day_text)
+        self.assertNotIn("Top Secret Article", next_day_text)
+
+    async def test_source_citation_button_handles_missing_question(self):
+        click = AsyncMock()
+        click.client = self.bot
+        btn = SourceCitationButton(999999, bot=self.bot)
+        await btn.callback(click)
+        click.response.send_message.assert_awaited_once_with(
+            "No source citation is available for this question.", ephemeral=True
         )
 
 
