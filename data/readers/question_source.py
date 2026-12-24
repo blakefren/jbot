@@ -22,7 +22,10 @@ class QuestionSource(ABC):
 
     @abstractmethod
     def get_question(
-        self, exclude_hashes: set[str] = None, previous_answers: list[str] = None
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
     ) -> Question | None:
         """
         Retrieves a question from this source.
@@ -46,7 +49,10 @@ class StaticQuestionSource(QuestionSource):
         self.questions = questions
 
     def get_question(
-        self, exclude_hashes: set[str] = None, previous_answers: list[str] = None
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
     ) -> Question | None:
         if not self.questions:
             logging.warning(f"StaticQuestionSource '{self.name}' has no questions.")
@@ -89,7 +95,10 @@ class LazyFileQuestionSource(QuestionSource):
         self._loader_kwargs = loader_kwargs or {}
 
     def get_question(
-        self, exclude_hashes: set[str] = None, previous_answers: list[str] = None
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
     ) -> Question | None:
         questions = self._loader(**self._loader_kwargs)
 
@@ -148,7 +157,10 @@ class GeminiQuestionSource(QuestionSource):
         self.difficulty = difficulty
 
     def get_question(
-        self, exclude_hashes: set[str] = None, previous_answers: list[str] = None
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
     ) -> Optional[Question]:
         if not self.gemini_manager:
             logging.error(f"GeminiQuestionSource '{self.name}' has no GeminiManager.")
@@ -213,3 +225,258 @@ class GeminiQuestionSource(QuestionSource):
                 f"Failed to parse riddle from Gemini response: {e}\nResponse: {response_text}"
             )
             return None
+
+
+DEFAULT_SUCCOTASH_POINTS_BY_TIER: dict[int, int] = {
+    1: 100,
+    2: 200,
+    3: 200,
+    4: 300,
+    5: 300,
+}
+
+
+def _easiest_sort_key(raw_q) -> tuple[int, float]:
+    tier = raw_q.difficulty_tier if raw_q.difficulty_tier is not None else 99
+    score = raw_q.difficulty_score if raw_q.difficulty_score is not None else 999.0
+    return (tier, score)
+
+
+class SuccotashQuestionSource(QuestionSource):
+    """A source that draws verified trivia questions from the Succotash API."""
+
+    VALID_MODES = frozenset({"bank", "topic", "article", "featured_date"})
+
+    def __init__(
+        self,
+        name: str,
+        weight: float,
+        succotash_client,
+        *,
+        mode: str = "bank",
+        difficulty: int | str | None = "easy",
+        topic: str | None = None,
+        article: str | None = None,
+        featured_date: str | None = None,
+        category: str | None = None,
+        category_prefix: str | None = None,
+        on_shortfall: str = "enqueue",
+        proactive_topup: bool = True,
+        poll_interval: float = 2.0,
+        poll_timeout: float = 180.0,
+        max_difficulty_tier: int | None = None,
+        default_points: int | None = None,
+        points_by_tier: dict[int, int] | None = None,
+    ):
+        super().__init__(name, weight, default_points)
+        if mode not in self.VALID_MODES:
+            raise ValueError(
+                f"Unsupported Succotash mode '{mode}'. "
+                f"Valid modes: {', '.join(sorted(self.VALID_MODES))}"
+            )
+        self.succotash_client = succotash_client
+        self.mode = mode
+        self.difficulty = difficulty
+        self.topic = topic
+        self.article = article
+        self.featured_date = featured_date
+        self.category = category
+        self.category_prefix = category_prefix
+        self.on_shortfall = on_shortfall
+        self.proactive_topup = proactive_topup
+        self.poll_interval = poll_interval
+        self.poll_timeout = poll_timeout
+        self.max_difficulty_tier = max_difficulty_tier
+        self.points_by_tier = (
+            dict(points_by_tier) if points_by_tier is not None else None
+        )
+
+    def _resolve_points(self, difficulty_tier: int | None) -> int:
+        if self.points_by_tier is not None:
+            if difficulty_tier in self.points_by_tier:
+                return self.points_by_tier[difficulty_tier]
+            return self.default_points if self.default_points is not None else 100
+        if self.default_points is not None:
+            return self.default_points
+        if difficulty_tier in DEFAULT_SUCCOTASH_POINTS_BY_TIER:
+            return DEFAULT_SUCCOTASH_POINTS_BY_TIER[difficulty_tier]
+        return 100
+
+    def _selector_kwargs(self) -> dict[str, str] | None:
+        if self.mode == "bank":
+            return {}
+        if self.mode == "topic":
+            if not self.topic:
+                logging.error(
+                    "SuccotashQuestionSource '%s' requires 'topic' for mode='topic'.",
+                    self.name,
+                )
+                return None
+            return {"topic": self.topic}
+        if self.mode == "article":
+            if not self.article:
+                logging.error(
+                    "SuccotashQuestionSource '%s' requires 'article' for mode='article'.",
+                    self.name,
+                )
+                return None
+            return {"article": self.article}
+        if not self.featured_date:
+            logging.error(
+                "SuccotashQuestionSource '%s' requires 'featured_date' for mode='featured_date'.",
+                self.name,
+            )
+            return None
+        return {"featured_date": self.featured_date}
+
+    def to_question(
+        self,
+        raw_q,
+        *,
+        target: str | None = None,
+        draw_source: str | None = None,
+    ) -> Question:
+        base_category = raw_q.category or raw_q.article_title or "General Knowledge"
+        category = (
+            f"{self.category_prefix} | {base_category}"
+            if self.category_prefix
+            else base_category
+        )
+        metadata = {
+            "succotash_id": raw_q.id,
+            "article_title": raw_q.article_title,
+            "section_title": raw_q.section_title,
+            "section_url": raw_q.section_url,
+            "verbatim_quote": raw_q.verbatim_quote,
+            "difficulty_tier": raw_q.difficulty_tier,
+            "difficulty_score": raw_q.difficulty_score,
+            "interestingness": raw_q.interestingness,
+            "blind_solved": raw_q.blind_solved,
+            "target": target,
+            "draw_source": draw_source,
+        }
+        metadata = {k: v for k, v in metadata.items() if v is not None}
+
+        return Question(
+            question=raw_q.question_text,
+            answer=raw_q.answer,
+            category=category,
+            clue_value=self._resolve_points(raw_q.difficulty_tier),
+            data_source=f"succotash:{self.name}",
+            metadata=metadata,
+            alternative_answers=list(raw_q.alternate_answers),
+            external_id=raw_q.id or None,
+        )
+
+    def get_question(
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
+    ) -> Optional[Question]:
+        from src.core.succotash_client import SuccotashError
+
+        if not self.succotash_client:
+            logging.error(
+                "SuccotashQuestionSource '%s' has no SuccotashClient.", self.name
+            )
+            return None
+
+        selector_kwargs = self._selector_kwargs()
+        if selector_kwargs is None:
+            return None
+
+        exclude_ids = sorted(exclude_external_ids) if exclude_external_ids else []
+
+        try:
+            draw_result = self.succotash_client.draw_questions(
+                **selector_kwargs,
+                category=self.category,
+                count=1,
+                difficulty=self.difficulty,
+                exclude_ids=exclude_ids,
+                on_shortfall=self.on_shortfall,
+                proactive_topup=self.proactive_topup,
+            )
+        except SuccotashError as exc:
+            logging.warning("Succotash draw failed for source '%s': %s", self.name, exc)
+            return None
+
+        target = draw_result.target
+        draw_source = draw_result.source
+        difficulty_notice = draw_result.difficulty_notice
+        candidates = draw_result.questions
+
+        if draw_result.status == "generating" and draw_result.job_id:
+            logging.info(
+                "Succotash source '%s' queued generation job %s (%s). Polling...",
+                self.name,
+                draw_result.job_id,
+                draw_result.step_label,
+            )
+            try:
+                job = self.succotash_client.wait_for_job(
+                    draw_result.job_id,
+                    poll_interval=self.poll_interval,
+                    timeout=self.poll_timeout,
+                )
+            except SuccotashError as exc:
+                logging.warning(
+                    "Succotash job %s failed for source '%s': %s",
+                    draw_result.job_id,
+                    self.name,
+                    exc,
+                )
+                return None
+
+            if job.status != "succeeded":
+                logging.warning(
+                    "Succotash job %s ended with status '%s': %s",
+                    job.job_id,
+                    job.status,
+                    job.error_message,
+                )
+                return None
+
+            candidates = job.questions
+            difficulty_notice = job.difficulty_notice or difficulty_notice
+
+        if difficulty_notice:
+            logging.info(
+                "Succotash source '%s' difficulty notice: %s",
+                self.name,
+                difficulty_notice,
+            )
+
+        for raw_q in sorted(candidates, key=_easiest_sort_key):
+            if not raw_q.question_text or not raw_q.answer:
+                logging.warning(
+                    "Skipping incomplete Succotash question id=%s", raw_q.id
+                )
+                continue
+            if (
+                self.max_difficulty_tier is not None
+                and raw_q.difficulty_tier is not None
+                and raw_q.difficulty_tier > self.max_difficulty_tier
+            ):
+                logging.warning(
+                    "Rejecting Succotash question id=%s (tier %s > max %s).",
+                    raw_q.id,
+                    raw_q.difficulty_tier,
+                    self.max_difficulty_tier,
+                )
+                continue
+
+            question = self.to_question(raw_q, target=target, draw_source=draw_source)
+            if exclude_hashes and str(question.id) in exclude_hashes:
+                logging.info(
+                    "Skipping Succotash question id=%s already present in local hashes.",
+                    raw_q.id,
+                )
+                continue
+            return question
+
+        logging.warning(
+            "Succotash source '%s' returned no eligible questions.", self.name
+        )
+        return None

@@ -679,7 +679,55 @@ class TestGameRunner(GameRunnerTestBase):
         )
         self.assertEqual(self._count("daily_questions"), 2)
         self.mock_question_selector.get_random_question.assert_called_once_with(
-            exclude_hashes=used_hashes, previous_answers=ANY
+            exclude_hashes=used_hashes,
+            previous_answers=ANY,
+            exclude_external_ids=set(),
+        )
+
+    def test_get_valid_question_excludes_invalid_external_id_on_retry(self):
+        existing = Question(
+            question="Prior Succotash Q?",
+            answer="Prior A",
+            category="Cat",
+            clue_value=100,
+            data_source="succotash:succotash_easy",
+            external_id="uuid-prev",
+        )
+        self.data_manager.log_daily_question(existing, mark_as_used_only=True)
+
+        bad = Question(
+            question="Bad Succotash Q?",
+            answer="Bad A",
+            category="Cat",
+            clue_value=100,
+            data_source="succotash:succotash_easy",
+            external_id="uuid-bad",
+            is_valid=False,
+        )
+        good = Question(
+            question="Good Succotash Q?",
+            answer="Good A",
+            category="Cat",
+            clue_value=200,
+            data_source="succotash:succotash_easy",
+            external_id="uuid-good",
+            is_valid=True,
+        )
+        seen_external_ids = []
+
+        def fake_select(
+            exclude_hashes=None, previous_answers=None, exclude_external_ids=None
+        ):
+            seen_external_ids.append(set(exclude_external_ids or ()))
+            return bad if len(seen_external_ids) == 1 else good
+
+        self.mock_question_selector.get_random_question.side_effect = fake_select
+        selected = self.game_runner._get_valid_question()
+
+        self.assertIs(selected, good)
+        self.assertEqual(
+            seen_external_ids,
+            [{"uuid-prev"}, {"uuid-prev", "uuid-bad"}],
         )
 
     def test_reset_daily_question_no_question_available(self):

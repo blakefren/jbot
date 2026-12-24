@@ -5,6 +5,13 @@ from data.readers.question_source import (
     StaticQuestionSource,
     GeminiQuestionSource,
     LazyFileQuestionSource,
+    SuccotashQuestionSource,
+)
+from src.core.succotash_client import (
+    SuccotashDrawResult,
+    SuccotashError,
+    SuccotashJob,
+    SuccotashQuestion,
 )
 import os
 
@@ -157,3 +164,207 @@ class TestLazyFileQuestionSource(unittest.TestCase):
         source = LazyFileQuestionSource("jeopardy", 75.0, self.mock_loader, kwargs)
         source.get_question()
         self.mock_loader.assert_called_once_with(**kwargs)
+
+
+class TestSuccotashQuestionSource(unittest.TestCase):
+    def setUp(self):
+        self.mock_client = MagicMock()
+
+    @staticmethod
+    def _raw_question(qid="uuid-1", tier=2, answer="20th Century Fox"):
+        return SuccotashQuestion(
+            id=qid,
+            article_title="Star Wars (film)",
+            question_text="Which studio financed Star Wars in 1977?",
+            answer=answer,
+            alternate_answers=["Twentieth Century-Fox", "Fox"],
+            category="FILM HISTORY",
+            verbatim_quote="20th Century Fox agreed to finance it.",
+            section_title="Production > Development",
+            section_url="https://en.wikipedia.org/wiki/Star_Wars_(film)#Development",
+            blind_solved=True,
+            interestingness=4,
+            difficulty_tier=tier,
+            difficulty_score=0.36,
+            times_served=1,
+        )
+
+    def test_bank_draw_maps_tier_1_to_100_and_tier_2_to_200(self):
+        source = SuccotashQuestionSource(
+            "succotash_easy", 0.0, self.mock_client, difficulty="easy"
+        )
+
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="bank",
+            questions=[self._raw_question("uuid-t1", tier=1)],
+        )
+        q1 = source.get_question(exclude_external_ids={"old-b", "old-a"})
+        self.assertIsNotNone(q1)
+        self.assertEqual(q1.clue_value, 100)
+        self.assertEqual(q1.external_id, "uuid-t1")
+        self.assertEqual(q1.alternative_answers, ["Twentieth Century-Fox", "Fox"])
+        self.assertEqual(q1.data_source, "succotash:succotash_easy")
+        self.assertEqual(
+            q1.metadata["section_url"],
+            "https://en.wikipedia.org/wiki/Star_Wars_(film)#Development",
+        )
+        self.assertEqual(
+            self.mock_client.draw_questions.call_args.kwargs["exclude_ids"],
+            ["old-a", "old-b"],
+        )
+
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="bank",
+            questions=[self._raw_question("uuid-t2", tier=2)],
+        )
+        q2 = source.get_question()
+        self.assertEqual(q2.clue_value, 200)
+
+    def test_category_prefix_and_custom_points_override(self):
+        source = SuccotashQuestionSource(
+            "news",
+            10.0,
+            self.mock_client,
+            mode="topic",
+            topic="December 2026 news",
+            category_prefix="In the News",
+            points_by_tier={1: 150, 2: 250},
+        )
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="topic",
+            target="December 2026 news",
+            questions=[self._raw_question("uuid-news", tier=1)],
+        )
+
+        q = source.get_question()
+        self.assertEqual(q.category, "In the News | FILM HISTORY")
+        self.assertEqual(q.clue_value, 150)
+        self.assertEqual(q.metadata["target"], "December 2026 news")
+        self.assertEqual(
+            self.mock_client.draw_questions.call_args.kwargs["topic"],
+            "December 2026 news",
+        )
+
+        fixed_source = SuccotashQuestionSource(
+            "fixed", 10.0, self.mock_client, default_points=300
+        )
+        self.assertEqual(fixed_source.get_question().clue_value, 300)
+
+    def test_202_generating_polls_job_and_returns_hydrated_question(self):
+        source = SuccotashQuestionSource("succotash_easy", 10.0, self.mock_client)
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="generating", job_id="job-123", step_label="Queued"
+        )
+        self.mock_client.wait_for_job.return_value = SuccotashJob(
+            job_id="job-123",
+            status="succeeded",
+            questions=[self._raw_question("uuid-gen", tier=2)],
+        )
+
+        q = source.get_question()
+        self.assertIsNotNone(q)
+        self.assertEqual(q.external_id, "uuid-gen")
+        self.mock_client.wait_for_job.assert_called_once()
+
+    def test_soft_targeting_accepts_backfill_and_picks_easiest_candidate(self):
+        source = SuccotashQuestionSource(
+            "succotash_easy", 10.0, self.mock_client, difficulty="easy"
+        )
+        self.assertIsNone(source.max_difficulty_tier)
+        self.assertEqual(source.poll_timeout, 180.0)
+
+        # Backfilled harder tier is accepted and priced by tier (tier 4 -> 300 pts).
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            difficulty_notice="Backfilled from tier 4",
+            questions=[self._raw_question("uuid-hard", tier=4)],
+        )
+        q_hard = source.get_question()
+        self.assertIsNotNone(q_hard)
+        self.assertEqual(q_hard.external_id, "uuid-hard")
+        self.assertEqual(q_hard.clue_value, 300)
+
+        # When multiple candidates are returned (e.g. from a job), picks the easiest.
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="generating", job_id="job-multi"
+        )
+        self.mock_client.wait_for_job.return_value = SuccotashJob(
+            job_id="job-multi",
+            status="succeeded",
+            questions=[
+                self._raw_question("uuid-t4", tier=4),
+                self._raw_question("uuid-t2", tier=2),
+                self._raw_question("uuid-t3", tier=3),
+            ],
+        )
+        q_easiest = source.get_question()
+        self.assertEqual(q_easiest.external_id, "uuid-t2")
+        self.assertEqual(q_easiest.clue_value, 200)
+
+    def test_explicit_max_difficulty_tier_still_enforces_cap(self):
+        source = SuccotashQuestionSource(
+            "succotash_strict",
+            10.0,
+            self.mock_client,
+            difficulty="easy",
+            max_difficulty_tier=2,
+        )
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            difficulty_notice="Backfilled from tier 4",
+            questions=[self._raw_question("uuid-hard", tier=4)],
+        )
+
+        self.assertIsNone(source.get_question())
+
+    def test_skips_question_matching_local_exclude_hashes(self):
+        raw = self._raw_question("uuid-dup", tier=1)
+        source = SuccotashQuestionSource("succotash_easy", 10.0, self.mock_client)
+        expected_hash = str(source.to_question(raw).id)
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready", questions=[raw]
+        )
+
+        self.assertIsNone(source.get_question(exclude_hashes={expected_hash}))
+
+    def test_error_and_missing_config_paths_return_none(self):
+        with self.assertRaises(ValueError):
+            SuccotashQuestionSource("bad", 1.0, self.mock_client, mode="invalid")
+
+        self.assertIsNone(
+            SuccotashQuestionSource("no_client", 1.0, None).get_question()
+        )
+        self.assertIsNone(
+            SuccotashQuestionSource(
+                "no_topic", 1.0, self.mock_client, mode="topic"
+            ).get_question()
+        )
+        self.assertIsNone(
+            SuccotashQuestionSource(
+                "no_art", 1.0, self.mock_client, mode="article"
+            ).get_question()
+        )
+        self.assertIsNone(
+            SuccotashQuestionSource(
+                "no_date", 1.0, self.mock_client, mode="featured_date"
+            ).get_question()
+        )
+
+        source = SuccotashQuestionSource("err", 1.0, self.mock_client)
+        self.mock_client.draw_questions.side_effect = SuccotashError("down")
+        self.assertIsNone(source.get_question())
+
+        self.mock_client.draw_questions.side_effect = None
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="generating", job_id="job-fail"
+        )
+        self.mock_client.wait_for_job.return_value = SuccotashJob(
+            job_id="job-fail", status="failed", error_message="no articles"
+        )
+        self.assertIsNone(source.get_question())
+
+        self.mock_client.wait_for_job.side_effect = SuccotashError("timeout")
+        self.assertIsNone(source.get_question())

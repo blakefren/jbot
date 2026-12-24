@@ -83,7 +83,9 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
 
         self.assertTrue(result)
         self.mock_question_selector.get_random_question.assert_called_once_with(
-            exclude_hashes={str(self.initial_question.id)}, previous_answers=ANY
+            exclude_hashes={str(self.initial_question.id)},
+            previous_answers=ANY,
+            exclude_external_ids=set(),
         )
         new_id = self.data_manager.get_todays_daily_question()[1]
         self.assertEqual(self._daily_question_ids(), [self.initial_id, new_id])

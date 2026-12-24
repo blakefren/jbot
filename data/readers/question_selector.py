@@ -155,50 +155,70 @@ class QuestionSelector:
         return True
 
     def get_random_question(
-        self, exclude_hashes: set[str] = None, previous_answers: list[str] = None
+        self,
+        exclude_hashes: set[str] = None,
+        previous_answers: list[str] = None,
+        exclude_external_ids: set[str] | None = None,
     ) -> Question:
         """
-        Returns a random question from the configured sources.
+        Returns a random question from the configured sources with positive weight.
+
+        If a chosen source fails or returns no question, falls back to remaining
+        eligible sources without replacement before returning None.
 
         Args:
             exclude_hashes: Set of question hashes (as strings) to exclude from selection.
             previous_answers: List of recent answers to avoid duplicating (for generative sources).
+            exclude_external_ids: Set of external source IDs (e.g. Succotash UUIDs) to exclude.
 
         Returns:
             A randomly selected Question, or None if no questions are available.
         """
-        logging.debug(f"QuestionSelector.get_random_question")
+        logging.debug("QuestionSelector.get_random_question")
         if not self.sources:
             return None
 
-        # Weighted selection of source
-        total_weight = sum(s.weight for s in self.sources)
-        if total_weight <= 0:
-            logging.warning("Total weight of sources is 0. Picking random source.")
-            source = random.choice(self.sources)
-        else:
-            pick = random.uniform(0, total_weight)
-            current = 0
-            source = self.sources[-1]  # Default to last
-            for s in self.sources:
-                current += s.weight
-                if pick <= current:
-                    source = s
-                    break
-
-        logging.info(f"Selected question source: {source.name}")
-        question = source.get_question(
-            exclude_hashes=exclude_hashes, previous_answers=previous_answers
-        )
-
-        if not question:
-            logging.warning(f"Source {source.name} returned no question.")
+        remaining = [s for s in self.sources if s.weight > 0]
+        if not remaining:
+            logging.warning("No question sources with positive weight available.")
             return None
 
-        # Validate it
-        if self.validate_question(question):
-            question.is_valid = True
-        else:
-            question.is_valid = False
+        while remaining:
+            total_weight = sum(s.weight for s in remaining)
+            pick = random.uniform(0, total_weight)
+            current = 0.0
+            chosen_index = len(remaining) - 1
+            for index, candidate in enumerate(remaining):
+                current += candidate.weight
+                if pick <= current:
+                    chosen_index = index
+                    break
 
-        return question
+            source = remaining.pop(chosen_index)
+            logging.info(f"Selected question source: {source.name}")
+            try:
+                question = source.get_question(
+                    exclude_hashes=exclude_hashes,
+                    previous_answers=previous_answers,
+                    exclude_external_ids=exclude_external_ids,
+                )
+            except Exception as exc:
+                logging.error(
+                    f"Source {source.name} raised an error while fetching a question: {exc}"
+                )
+                continue
+
+            if not question:
+                logging.warning(f"Source {source.name} returned no question.")
+                continue
+
+            # Validate it
+            if self.validate_question(question):
+                question.is_valid = True
+            else:
+                question.is_valid = False
+
+            return question
+
+        logging.warning("All eligible question sources returned no question.")
+        return None

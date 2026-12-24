@@ -87,6 +87,7 @@ class GameRunner:
         Logs invalid questions as used.
         """
         used_hashes = self.data_manager.get_used_question_hashes()
+        used_external_ids = self.data_manager.get_used_external_ids()
         # Fetch configured days of answers to avoid duplicates in AI generation
         history_days = int(self.config.get("JBOT_RIDDLE_HISTORY_DAYS"))
         recent_answers = self.data_manager.get_recent_answers(limit=history_days)
@@ -95,7 +96,9 @@ class GameRunner:
 
         for _ in range(retries):
             question = self.question_selector.get_random_question(
-                exclude_hashes=used_hashes, previous_answers=recent_answers
+                exclude_hashes=used_hashes,
+                previous_answers=recent_answers,
+                exclude_external_ids=used_external_ids,
             )
 
             if not question:
@@ -109,6 +112,8 @@ class GameRunner:
                 question.data_source += " (Invalid)"
                 self.data_manager.log_daily_question(question, mark_as_used_only=True)
                 used_hashes.add(str(question.id))
+                if question.external_id:
+                    used_external_ids.add(question.external_id)
                 continue
 
             return question

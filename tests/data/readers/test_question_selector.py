@@ -297,6 +297,73 @@ class TestQuestionSelector(unittest.TestCase):
             self.assertFalse(question.is_valid)
             self.assertEqual(mock_validate.call_count, 1)
 
+    @patch("data.readers.question_selector.random.uniform")
+    def test_zero_weight_sources_are_never_selected(self, mock_uniform):
+        zero_first = MagicMock(spec=StaticQuestionSource)
+        zero_first.weight = 0.0
+        zero_first.name = "zero_first"
+
+        active = MagicMock(spec=StaticQuestionSource)
+        active.weight = 50.0
+        active.name = "active"
+        active.get_question.return_value = self.questions[0]
+
+        zero_last = MagicMock(spec=StaticQuestionSource)
+        zero_last.weight = 0.0
+        zero_last.name = "zero_last"
+
+        selector = QuestionSelector(sources=[zero_first, active, zero_last])
+
+        for pick in (0.0, 25.0, 50.0):
+            mock_uniform.return_value = pick
+            q = selector.get_random_question()
+            self.assertEqual(q, self.questions[0])
+
+        zero_first.get_question.assert_not_called()
+        zero_last.get_question.assert_not_called()
+
+    def test_all_zero_weight_sources_returns_none(self):
+        zero = MagicMock(spec=StaticQuestionSource)
+        zero.weight = 0.0
+        zero.name = "zero"
+        selector = QuestionSelector(sources=[zero])
+
+        self.assertIsNone(selector.get_random_question())
+        zero.get_question.assert_not_called()
+
+    @patch("data.readers.question_selector.random.uniform")
+    def test_get_random_question_falls_back_when_source_returns_none_or_raises(
+        self, mock_uniform
+    ):
+        failing = MagicMock(spec=StaticQuestionSource)
+        failing.weight = 50.0
+        failing.name = "failing"
+        failing.get_question.return_value = None
+
+        raising = MagicMock(spec=StaticQuestionSource)
+        raising.weight = 50.0
+        raising.name = "raising"
+        raising.get_question.side_effect = RuntimeError("network error")
+
+        healthy = MagicMock(spec=StaticQuestionSource)
+        healthy.weight = 50.0
+        healthy.name = "healthy"
+        healthy.get_question.return_value = self.questions[2]
+
+        selector = QuestionSelector(sources=[failing, raising, healthy])
+        mock_uniform.return_value = 1.0  # Always picks first remaining source
+
+        q = selector.get_random_question(exclude_external_ids={"ext-1"})
+
+        self.assertEqual(q, self.questions[2])
+        failing.get_question.assert_called_once()
+        raising.get_question.assert_called_once()
+        healthy.get_question.assert_called_once_with(
+            exclude_hashes=None,
+            previous_answers=None,
+            exclude_external_ids={"ext-1"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
