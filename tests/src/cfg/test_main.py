@@ -216,6 +216,29 @@ class TestConfigReader(unittest.TestCase):
             with self.assertRaises(MissingConfigurationError):
                 config_reader.get_succotash_api_key()
 
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    def test_special_dates_enabled_and_schedule_loading(self, mock_validate):
+        with patch.dict(os.environ, {"JBOT_ENABLE_SPECIAL_DATES": "True"}):
+            reader = ConfigReader()
+            self.assertTrue(reader.is_special_dates_enabled())
+        with patch.dict(os.environ, {"JBOT_ENABLE_SPECIAL_DATES": "False"}):
+            reader = ConfigReader()
+            self.assertFalse(reader.is_special_dates_enabled())
+
+        # Missing special_dates.toml returns an empty schedule safely.
+        with patch("src.cfg.main.SPECIAL_DATES_TOML_PATH", "/nonexistent/dates.toml"):
+            schedule = reader.load_date_schedule()
+            self.assertEqual(schedule.entries, [])
+
+        # Malformed special_dates.toml raises ValueError.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_path = os.path.join(tmpdir, "bad_dates.toml")
+            with open(bad_path, "w", encoding="utf-8") as f:
+                f.write("[special_date\n")
+            with patch("src.cfg.main.SPECIAL_DATES_TOML_PATH", bad_path):
+                with self.assertRaises(ValueError):
+                    reader.load_date_schedule()
+
     # NOTE: parse_question_sources tests have been moved to test_toml_config.py
     # The old JBOT_EXTRA_SOURCES parsing has been deprecated in favor of TOML configuration
 

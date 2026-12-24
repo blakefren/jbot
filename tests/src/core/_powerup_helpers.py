@@ -36,6 +36,7 @@ def make_config(
     """Return a MagicMock ConfigReader pre-loaded with standard test values."""
     cfg = MagicMock()
     cfg.is_seasons_enabled.return_value = seasons_enabled
+    cfg.is_special_dates_enabled.return_value = False
 
     values = {
         "JBOT_ITEM_BANK_CAPACITY": str(item_bank_capacity),
@@ -81,6 +82,7 @@ def make_config(
         "JBOT_AUTO_SKIP_TIME": "12:00",
         "JBOT_RIDDLE_HISTORY_DAYS": "90",
         "JBOT_QUESTION_RETRIES": "10",
+        "JBOT_ENABLE_SPECIAL_DATES": "False",
         "SUCCOTASH_API_URL": "https://succotash-production.up.railway.app",
         "SUCCOTASH_API_KEY": "__OPTIONAL__",
     }

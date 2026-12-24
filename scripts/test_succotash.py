@@ -134,9 +134,19 @@ def main() -> int:
         help="Draw using the rolling news topic resolver (implies --draw).",
     )
     parser.add_argument(
+        "--holiday",
+        action="store_true",
+        help="Draw using the special_dates.toml match for --date (implies --draw).",
+    )
+    parser.add_argument(
+        "--list-holidays",
+        action="store_true",
+        help="List all matching special dates for the year of --date (no API call).",
+    )
+    parser.add_argument(
         "--date",
         default=None,
-        help="Override target date (YYYY-MM-DD) when using --news.",
+        help="Override target date (YYYY-MM-DD) for --news, --holiday, or --list-holidays.",
     )
     parser.add_argument(
         "--difficulty",
@@ -180,6 +190,27 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     config = ConfigReader()
+
+    if args.list_holidays:
+        ref_date = date.fromisoformat(args.date) if args.date else date.today()
+        schedule = config.load_date_schedule()
+        matches = schedule.list_matches_for_year(ref_date.year)
+        print(f"Special dates for {ref_date.year} ({len(matches)} total):")
+        for match_date, entry in matches:
+            target_desc = entry.article or entry.topic
+            print(
+                f"  {match_date.isoformat()} ({match_date.strftime('%a')})  "
+                f"{entry.name:28} -> {target_desc}"
+            )
+        if (
+            not args.stats
+            and not args.browse
+            and not args.draw
+            and not args.news
+            and not args.holiday
+        ):
+            return 0
+
     try:
         api_key = config.get_succotash_api_key()
     except Exception as exc:
@@ -187,9 +218,24 @@ def main() -> int:
         return 1
     base_url = config.get_succotash_api_url()
 
-    run_draw = args.draw or args.news
+    run_draw = args.draw or args.news or args.holiday
     run_stats = args.stats or (not args.browse and not run_draw)
     difficulty = _parse_difficulty(args.difficulty)
+
+    holiday_entry = None
+    if args.holiday:
+        ref_date = date.fromisoformat(args.date) if args.date else date.today()
+        schedule = config.load_date_schedule()
+        holiday_entry = schedule.match(ref_date)
+        if holiday_entry is None:
+            print(
+                f"No special date configured in special_dates.toml for {ref_date.isoformat()}."
+            )
+            return 0
+        print(
+            f"\nMatched special date for {ref_date.isoformat()}: "
+            f"{holiday_entry.name} -> {holiday_entry.article or holiday_entry.topic!r}"
+        )
 
     selector = None
     checker = None
@@ -204,14 +250,28 @@ def main() -> int:
             )
 
     with SuccotashClient(api_key=api_key, base_url=base_url) as client:
-        source_mode = "news" if args.news else "bank"
+        if holiday_entry is not None:
+            source_mode = "article" if holiday_entry.article else "topic"
+            source_prefix = holiday_entry.category
+            source_diff = holiday_entry.difficulty
+        elif args.news:
+            source_mode = "news"
+            source_prefix = "In the News"
+            source_diff = difficulty
+        else:
+            source_mode = "bank"
+            source_prefix = None
+            source_diff = difficulty
+
         source = SuccotashQuestionSource(
             "calibration",
             0.0,
             client,
             mode=source_mode,
-            difficulty=difficulty,
-            category_prefix="In the News" if args.news else None,
+            difficulty=source_diff,
+            topic=holiday_entry.topic if holiday_entry else None,
+            article=holiday_entry.article if holiday_entry else None,
+            category_prefix=source_prefix,
         )
 
         if run_stats:
@@ -241,8 +301,14 @@ def main() -> int:
 
         if run_draw:
             draw_topic = args.topic
+            draw_article = args.article
+            draw_difficulty = difficulty
             period_label = None
-            if args.news:
+            if holiday_entry is not None:
+                draw_topic = holiday_entry.topic
+                draw_article = holiday_entry.article
+                draw_difficulty = holiday_entry.difficulty
+            elif args.news:
                 ref_date = date.fromisoformat(args.date) if args.date else date.today()
                 draw_topic, period_label = resolve_news_topic(ref_date)
                 print(
@@ -254,11 +320,11 @@ def main() -> int:
             try:
                 draw = client.draw_questions(
                     topic=draw_topic,
-                    article=args.article,
+                    article=draw_article,
                     featured_date=args.featured_date,
                     category=args.category,
                     count=args.count,
-                    difficulty=difficulty,
+                    difficulty=draw_difficulty,
                     on_shortfall=args.on_shortfall,
                     proactive_topup=False,
                 )

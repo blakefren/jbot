@@ -1080,7 +1080,11 @@ class TestDiscordBotMethods(DiscordBotTestCase):
             api_key="test-key", model="test-model", fallback_model="fallback-model"
         )
         mock_selector.assert_called_once_with(
-            sources=["source"], gemini_manager=mock_gemini.return_value
+            sources=["source"],
+            gemini_manager=mock_gemini.return_value,
+            succotash_client=None,
+            date_schedule=None,
+            special_dates_enabled=False,
         )
         token, game, bot_config, player_manager = mock_bot.call_args.args
         self.assertEqual(token, "test-token")
@@ -1109,7 +1113,13 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         await discord_bot_async(config, stack.data_manager, stack.player_manager)
 
         mock_gemini.assert_not_called()
-        mock_selector.assert_called_once_with(sources=[], gemini_manager=None)
+        mock_selector.assert_called_once_with(
+            sources=[],
+            gemini_manager=None,
+            succotash_client=None,
+            date_schedule=None,
+            special_dates_enabled=False,
+        )
         mock_bot.return_value.run.assert_awaited_once()
 
     @patch("src.core.discord.DiscordBot")
@@ -1157,6 +1167,36 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         mock_succotash.assert_not_called()
         config.parse_question_sources.assert_called_once_with(
             None, succotash_client=None
+        )
+
+    @patch("src.core.discord.DiscordBot")
+    @patch("src.core.discord.QuestionSelector")
+    @patch("src.core.succotash_client.SuccotashClient")
+    @patch("src.core.gemini_manager.GeminiManager")
+    async def test_discord_bot_async_loads_date_schedule_when_special_dates_enabled(
+        self, mock_gemini, mock_succotash, mock_selector, mock_bot
+    ):
+        stack = self._discord_bot_async_patches()
+        config = MagicMock()
+        config.get_gemini_api_key.side_effect = ValueError("missing gemini")
+        config.get_succotash_api_key.return_value = "succ-key"
+        config.get_succotash_api_url.return_value = "https://succ.example.test"
+        config.is_special_dates_enabled.return_value = True
+        fake_schedule = MagicMock()
+        config.load_date_schedule.return_value = fake_schedule
+        config.get.return_value = "test-token"
+        config.parse_question_sources.return_value = []
+        mock_bot.return_value.run = AsyncMock()
+
+        await discord_bot_async(config, stack.data_manager, stack.player_manager)
+
+        config.load_date_schedule.assert_called_once_with()
+        mock_selector.assert_called_once_with(
+            sources=[],
+            gemini_manager=None,
+            succotash_client=mock_succotash.return_value,
+            date_schedule=fake_schedule,
+            special_dates_enabled=True,
         )
 
 

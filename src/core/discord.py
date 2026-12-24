@@ -764,9 +764,15 @@ async def discord_bot_async(
         gemini_manager, succotash_client=succotash_client
     )
 
+    special_dates_enabled = config.is_special_dates_enabled() is True
+    date_schedule = config.load_date_schedule() if special_dates_enabled else None
+
     question_selector = QuestionSelector(
         sources=sources,
         gemini_manager=gemini_manager,
+        succotash_client=succotash_client,
+        date_schedule=date_schedule,
+        special_dates_enabled=special_dates_enabled,
     )
     game = GameRunner(question_selector, data_manager, player_manager)
     game.reminder_time = REMINDER_TIME

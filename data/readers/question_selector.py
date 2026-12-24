@@ -2,7 +2,11 @@ from datetime import date
 import random
 from typing import Optional
 from data.readers.question import Question
-from data.readers.question_source import QuestionSource, StaticQuestionSource
+from data.readers.question_source import (
+    QuestionSource,
+    StaticQuestionSource,
+    SuccotashQuestionSource,
+)
 import logging
 import os
 from src.core.gemini_manager import GeminiManager
@@ -22,8 +26,14 @@ class QuestionSelector:
         sources: list[QuestionSource] = None,
         questions: list[Question] = None,
         gemini_manager: GeminiManager | None = None,
+        succotash_client=None,
+        date_schedule=None,
+        special_dates_enabled: bool = False,
     ):
         self.gemini_manager = gemini_manager
+        self.succotash_client = succotash_client
+        self.date_schedule = date_schedule
+        self.special_dates_enabled = bool(special_dates_enabled)
         self.sources = sources or []
 
         # Legacy support: if questions are passed, treat as a default source
@@ -155,6 +165,64 @@ class QuestionSelector:
 
         return True
 
+    def _get_special_date_question(
+        self,
+        target_date: date | None,
+        exclude_hashes: set[str] | None,
+        previous_answers: list[str] | None,
+        exclude_external_ids: set[str] | None,
+    ) -> Question | None:
+        if not (
+            self.special_dates_enabled
+            and self.date_schedule
+            and self.succotash_client
+            and target_date is not None
+        ):
+            return None
+
+        special = self.date_schedule.match(target_date)
+        if special is None:
+            return None
+
+        logging.info(
+            "Matched special date '%s' for %s; drawing from Succotash.",
+            special.name,
+            target_date.isoformat(),
+        )
+        source = SuccotashQuestionSource(
+            name=f"special_{special.slug}",
+            weight=1.0,
+            succotash_client=self.succotash_client,
+            mode="article" if special.article else "topic",
+            topic=special.topic,
+            article=special.article,
+            difficulty=special.difficulty,
+            category_prefix=special.category,
+        )
+        try:
+            question = source.get_question(
+                exclude_hashes=exclude_hashes,
+                previous_answers=previous_answers,
+                exclude_external_ids=exclude_external_ids,
+                target_date=target_date,
+            )
+        except Exception as exc:
+            logging.error(
+                "Special date source '%s' raised an error: %s", special.name, exc
+            )
+            return None
+
+        if not question:
+            logging.warning(
+                "Special date '%s' returned no eligible question; falling back to weighted pool.",
+                special.name,
+            )
+            return None
+
+        question.metadata["special_date"] = special.name
+        question.is_valid = bool(self.validate_question(question))
+        return question
+
     def get_random_question(
         self,
         exclude_hashes: set[str] = None,
@@ -163,7 +231,8 @@ class QuestionSelector:
         target_date: date | None = None,
     ) -> Question:
         """
-        Returns a random question from the configured sources with positive weight.
+        Returns a question, checking special-date overrides first when enabled,
+        then falling back to weighted random selection across positive-weight sources.
 
         If a chosen source fails or returns no question, falls back to remaining
         eligible sources without replacement before returning None.
@@ -175,9 +244,19 @@ class QuestionSelector:
             target_date: Optional calendar date (in bot timezone) for date-aware sources.
 
         Returns:
-            A randomly selected Question, or None if no questions are available.
+            A selected Question, or None if no questions are available.
         """
         logging.debug("QuestionSelector.get_random_question")
+
+        special_question = self._get_special_date_question(
+            target_date=target_date,
+            exclude_hashes=exclude_hashes,
+            previous_answers=previous_answers,
+            exclude_external_ids=exclude_external_ids,
+        )
+        if special_question is not None:
+            return special_question
+
         if not self.sources:
             return None
 

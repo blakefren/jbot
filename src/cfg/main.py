@@ -8,6 +8,7 @@ BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 ENV_PATH = os.path.join(BASE_DIR, ".env")
 ENV_TEMPLATE_PATH = os.path.join(BASE_DIR, ".env.template")
 SOURCES_TOML_PATH = os.path.join(BASE_DIR, "sources.toml")
+SPECIAL_DATES_TOML_PATH = os.path.join(BASE_DIR, "special_dates.toml")
 
 REQUIRED_PLACEHOLDER = "__REQUIRED__"
 OPTIONAL_PLACEHOLDER = "__OPTIONAL__"
@@ -168,6 +169,28 @@ class ConfigReader:
     def is_seasons_enabled(self) -> bool:
         """Check if seasons feature is enabled."""
         return self.get_bool("JBOT_ENABLE_SEASONS")
+
+    def is_special_dates_enabled(self) -> bool:
+        """Check if holiday / special-date trivia overrides are enabled."""
+        return self.get_bool("JBOT_ENABLE_SPECIAL_DATES")
+
+    def load_date_schedule(self):
+        """Load special-date trivia rules from special_dates.toml."""
+        from src.core.date_schedule import DateSchedule
+
+        if not os.path.exists(SPECIAL_DATES_TOML_PATH):
+            logging.warning(
+                f"Special dates config not found at {SPECIAL_DATES_TOML_PATH}; "
+                "no special dates loaded."
+            )
+            return DateSchedule([])
+        try:
+            return DateSchedule.from_toml(SPECIAL_DATES_TOML_PATH)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(
+                f"Malformed TOML configuration in {SPECIAL_DATES_TOML_PATH}:\n{e}\n"
+                f"Please fix the syntax errors in the configuration file."
+            )
 
     def get_season_mode(self) -> str:
         """Get season mode: 'calendar' or 'rolling'."""

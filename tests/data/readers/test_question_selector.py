@@ -368,6 +368,111 @@ class TestQuestionSelector(unittest.TestCase):
             target_date=datetime.date(2026, 12, 23),
         )
 
+    def test_special_date_override_when_enabled_and_disabled(self):
+        from src.core.date_schedule import DateSchedule
+        from src.core.succotash_client import (
+            SuccotashDrawResult,
+            SuccotashError,
+            SuccotashQuestion,
+        )
+
+        schedule = DateSchedule.from_dict(
+            {
+                "special_date": [
+                    {
+                        "name": "Christmas",
+                        "rule": "fixed",
+                        "month": 12,
+                        "day": 25,
+                        "topic": "Christmas traditions",
+                        "category": "Holiday Special — Christmas",
+                    },
+                    {
+                        "name": "Friday the 13th",
+                        "rule": "weekday_on_day",
+                        "weekday": "friday",
+                        "day": 13,
+                        "topic": "classic horror movies",
+                        "category": "Friday the 13th — Horror Movies",
+                    },
+                ]
+            }
+        )
+        mock_succotash = MagicMock()
+        mock_succotash.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="topic",
+            target="Christmas traditions",
+            questions=[
+                SuccotashQuestion(
+                    id="uuid-xmas-1",
+                    article_title="Christmas tree",
+                    question_text="Which country popularized the modern Christmas tree?",
+                    answer="Germany",
+                    alternate_answers=["Deutschland"],
+                    category="HISTORY",
+                    difficulty_tier=1,
+                )
+            ],
+        )
+
+        weighted = MagicMock(spec=StaticQuestionSource)
+        weighted.weight = 100.0
+        weighted.name = "weighted"
+        weighted.get_question.return_value = self.questions[0]
+
+        # Disabled toggle ignores special dates even on Dec 25.
+        disabled_selector = QuestionSelector(
+            sources=[weighted],
+            succotash_client=mock_succotash,
+            date_schedule=schedule,
+            special_dates_enabled=False,
+        )
+        q_disabled = disabled_selector.get_random_question(
+            target_date=datetime.date(2026, 12, 25)
+        )
+        self.assertEqual(q_disabled, self.questions[0])
+        mock_succotash.draw_questions.assert_not_called()
+
+        # Enabled toggle overrides weighted pool on matching date.
+        weighted.reset_mock()
+        enabled_selector = QuestionSelector(
+            sources=[weighted],
+            succotash_client=mock_succotash,
+            date_schedule=schedule,
+            special_dates_enabled=True,
+        )
+        q_xmas = enabled_selector.get_random_question(
+            exclude_external_ids={"uuid-old"},
+            target_date=datetime.date(2026, 12, 25),
+        )
+        self.assertIsNotNone(q_xmas)
+        self.assertEqual(q_xmas.answer, "Germany")
+        self.assertEqual(q_xmas.clue_value, 100)
+        self.assertEqual(q_xmas.category, "Holiday Special — Christmas | HISTORY")
+        self.assertEqual(q_xmas.metadata["special_date"], "Christmas")
+        self.assertEqual(q_xmas.data_source, "succotash:special_christmas")
+        self.assertEqual(
+            mock_succotash.draw_questions.call_args.kwargs["exclude_ids"],
+            ["uuid-old"],
+        )
+        weighted.get_question.assert_not_called()
+
+        # Non-holiday date falls through to weighted pool.
+        q_normal = enabled_selector.get_random_question(
+            target_date=datetime.date(2026, 12, 23)
+        )
+        self.assertEqual(q_normal, self.questions[0])
+
+        # Succotash failure on a holiday falls back cleanly to weighted pool.
+        weighted.reset_mock()
+        mock_succotash.draw_questions.side_effect = SuccotashError("outage")
+        q_fallback = enabled_selector.get_random_question(
+            target_date=datetime.date(2026, 2, 13)  # Friday the 13th
+        )
+        self.assertEqual(q_fallback, self.questions[0])
+        weighted.get_question.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
