@@ -3,7 +3,10 @@ import os
 import tempfile
 from unittest.mock import patch, MagicMock
 from src.cfg.main import ConfigReader
-from data.readers.question_source import LazyFileQuestionSource
+from data.readers.question_source import (
+    LazyFileQuestionSource,
+    SuccotashQuestionSource,
+)
 
 
 class TestTomlConfiguration(unittest.TestCase):
@@ -449,6 +452,72 @@ reader = "nonexistent_reader"
                 # Unknown reader type is skipped; no valid sources returns empty list
                 sources = config.parse_question_sources(None)
                 self.assertEqual(sources, [])
+
+    @patch("src.cfg.main.SOURCES_TOML_PATH")
+    @patch("src.cfg.main.BASE_DIR")
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    def test_parse_question_sources_succotash(
+        self, mock_validate, mock_base_dir, mock_toml_path
+    ):
+        """Test parsing Succotash sources with and without a client."""
+        toml_path = os.path.join(self.config_dir, "succotash.toml")
+        with open(toml_path, "w") as f:
+            f.write("""
+[[source]]
+name = "succotash_easy"
+type = "succotash"
+mode = "bank"
+difficulty = "easy"
+weight = 0.0
+on_shortfall = "enqueue"
+proactive_topup = true
+
+[[source]]
+name = "succotash_custom"
+type = "succotash"
+mode = "topic"
+topic = "star wars"
+difficulty = 2
+weight = 15.0
+category_prefix = "Spotlight"
+points_by_tier = { "1" = 120, "2" = 240 }
+
+[[source]]
+name = "succotash_bad_mode"
+type = "succotash"
+mode = "bogus"
+weight = 10.0
+
+[[source]]
+name = "succotash_bad_tiers"
+type = "succotash"
+mode = "bank"
+weight = 10.0
+points_by_tier = { "not_an_int" = 100 }
+""")
+
+        mock_client = MagicMock()
+        with patch("src.cfg.main.SOURCES_TOML_PATH", toml_path):
+            config = ConfigReader()
+            # Without client: all succotash sources are skipped cleanly
+            self.assertEqual(config.parse_question_sources(None, None), [])
+
+            # With client: valid succotash sources load, invalid configs skip
+            sources = config.parse_question_sources(None, succotash_client=mock_client)
+            self.assertEqual(len(sources), 2)
+            self.assertTrue(
+                all(isinstance(s, SuccotashQuestionSource) for s in sources)
+            )
+            easy, custom = sources
+            self.assertEqual(easy.name, "succotash_easy")
+            self.assertEqual(easy.weight, 0.0)
+            self.assertEqual(easy.difficulty, "easy")
+            self.assertIsNone(easy.max_difficulty_tier)
+            self.assertEqual(easy.poll_timeout, 180.0)
+            self.assertEqual(custom.name, "succotash_custom")
+            self.assertEqual(custom.topic, "star wars")
+            self.assertEqual(custom.category_prefix, "Spotlight")
+            self.assertEqual(custom.points_by_tier, {1: 120, 2: 240})
 
 
 if __name__ == "__main__":

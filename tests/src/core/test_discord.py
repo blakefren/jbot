@@ -1064,6 +1064,53 @@ class TestDiscordBotMethods(DiscordBotTestCase):
         mock_selector.assert_called_once_with(sources=[], gemini_manager=None)
         mock_bot.return_value.run.assert_awaited_once()
 
+    @patch("src.core.discord.DiscordBot")
+    @patch("src.core.discord.QuestionSelector")
+    @patch("src.core.succotash_client.SuccotashClient")
+    @patch("src.core.gemini_manager.GeminiManager")
+    async def test_discord_bot_async_wires_succotash_client_when_configured(
+        self, mock_gemini, mock_succotash, mock_selector, mock_bot
+    ):
+        stack = self._discord_bot_async_patches()
+        config = MagicMock()
+        config.get_gemini_api_key.side_effect = ValueError("missing gemini")
+        config.get_succotash_api_key.return_value = "succ-key"
+        config.get_succotash_api_url.return_value = "https://succ.example.test"
+        config.get.return_value = "test-token"
+        config.parse_question_sources.return_value = []
+        mock_bot.return_value.run = AsyncMock()
+
+        await discord_bot_async(config, stack.data_manager, stack.player_manager)
+
+        mock_succotash.assert_called_once_with(
+            api_key="succ-key", base_url="https://succ.example.test"
+        )
+        config.parse_question_sources.assert_called_once_with(
+            None, succotash_client=mock_succotash.return_value
+        )
+
+    @patch("src.core.discord.DiscordBot")
+    @patch("src.core.discord.QuestionSelector")
+    @patch("src.core.succotash_client.SuccotashClient")
+    @patch("src.core.gemini_manager.GeminiManager")
+    async def test_discord_bot_async_continues_without_succotash_key(
+        self, mock_gemini, mock_succotash, mock_selector, mock_bot
+    ):
+        stack = self._discord_bot_async_patches()
+        config = MagicMock()
+        config.get_gemini_api_key.side_effect = ValueError("missing gemini")
+        config.get_succotash_api_key.side_effect = ValueError("missing succotash")
+        config.get.return_value = "test-token"
+        config.parse_question_sources.return_value = []
+        mock_bot.return_value.run = AsyncMock()
+
+        await discord_bot_async(config, stack.data_manager, stack.player_manager)
+
+        mock_succotash.assert_not_called()
+        config.parse_question_sources.assert_called_once_with(
+            None, succotash_client=None
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,8 @@ def make_config(
         "JBOT_AUTO_SKIP_TIME": "12:00",
         "JBOT_RIDDLE_HISTORY_DAYS": "90",
         "JBOT_QUESTION_RETRIES": "10",
+        "SUCCOTASH_API_URL": "https://succotash-production.up.railway.app",
+        "SUCCOTASH_API_KEY": "__OPTIONAL__",
     }
 
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)

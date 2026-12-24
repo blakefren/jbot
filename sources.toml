@@ -124,3 +124,15 @@ type = "gemini"
 weight = 20.0
 difficulty = "Hard"
 points = 300
+
+# --- Succotash (On-Demand Trivia) ---
+# Calibrating — keep weight = 0.0 until ready to serve live.
+# difficulty = "easy" targets tiers 1 (100 pts) & 2 (200 pts).
+[[source]]
+name = "succotash_easy"
+type = "succotash"
+mode = "bank"
+difficulty = "easy"
+weight = 0.0
+on_shortfall = "enqueue"
+proactive_topup = true

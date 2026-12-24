@@ -185,6 +185,37 @@ class TestConfigReader(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     reader.get_gemini_api_key()
 
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    @patch.dict(
+        os.environ,
+        {
+            "SUCCOTASH_API_KEY": "  succ-key-123  ",
+            "SUCCOTASH_API_URL": " https://custom.succotash.test ",
+        },
+    )
+    def test_get_succotash_config_success(self, mock_validate):
+        config_reader = ConfigReader()
+        self.assertEqual(config_reader.get_succotash_api_key(), "succ-key-123")
+        self.assertEqual(
+            config_reader.get_succotash_api_url(), "https://custom.succotash.test"
+        )
+
+    @patch("src.cfg.main.ConfigReader.validate_config")
+    def test_get_succotash_config_missing_and_optional(self, mock_validate):
+        config_reader = ConfigReader()
+        with patch.dict(
+            os.environ, {"SUCCOTASH_API_KEY": OPTIONAL_PLACEHOLDER}, clear=True
+        ):
+            with self.assertRaises(ValueError):
+                config_reader.get_succotash_api_key()
+            self.assertEqual(
+                config_reader.get_succotash_api_url(),
+                "https://succotash-production.up.railway.app",
+            )
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(MissingConfigurationError):
+                config_reader.get_succotash_api_key()
+
     # NOTE: parse_question_sources tests have been moved to test_toml_config.py
     # The old JBOT_EXTRA_SOURCES parsing has been deprecated in favor of TOML configuration
 

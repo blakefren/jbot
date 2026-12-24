@@ -146,6 +146,25 @@ class ConfigReader:
             raise ValueError("GEMINI_API_KEY not found in environment variables.")
         return key
 
+    def get_succotash_api_key(self) -> str:
+        """
+        Retrieves the Succotash API key from environment variables.
+
+        Returns:
+            str: The Succotash API key.
+        """
+        key = self.get("SUCCOTASH_API_KEY")
+        if not key or key.strip() == OPTIONAL_PLACEHOLDER:
+            raise ValueError("SUCCOTASH_API_KEY not found in environment variables.")
+        return key.strip()
+
+    def get_succotash_api_url(self) -> str:
+        """Retrieves the Succotash API base URL from environment variables."""
+        from src.core.succotash_client import DEFAULT_SUCCOTASH_URL
+
+        url = self.get("SUCCOTASH_API_URL", DEFAULT_SUCCOTASH_URL)
+        return url.strip() if url and url.strip() else DEFAULT_SUCCOTASH_URL
+
     def is_seasons_enabled(self) -> bool:
         """Check if seasons feature is enabled."""
         return self.get_bool("JBOT_ENABLE_SEASONS")
@@ -226,7 +245,7 @@ class ConfigReader:
         datasets_dir = os.environ.get("JBOT_DATASETS_DIR", BASE_DIR)
         return os.path.join(datasets_dir, relative_path)
 
-    def parse_question_sources(self, gemini_manager=None):
+    def parse_question_sources(self, gemini_manager=None, succotash_client=None):
         """
         Parses question sources from the TOML configuration and returns QuestionSource objects.
         Raises RuntimeError if no valid sources are found.
@@ -237,6 +256,7 @@ class ConfigReader:
         from data.readers.question_source import (
             GeminiQuestionSource,
             LazyFileQuestionSource,
+            SuccotashQuestionSource,
         )
         from data.readers.tsv import read_jeopardy_questions
         from data.readers.csv_reader import (
@@ -333,6 +353,59 @@ class ConfigReader:
                 )
                 logging.info(
                     f"Added file source: {s_name} (weight={s_weight}, reader={reader_type})"
+                )
+
+            elif s_type == "succotash":
+                if not succotash_client:
+                    logging.warning(
+                        f"Skipping Succotash source {s_name} because SuccotashClient is not available."
+                    )
+                    continue
+
+                raw_tier_points = source_config.get("points_by_tier")
+                points_by_tier = None
+                if isinstance(raw_tier_points, dict):
+                    try:
+                        points_by_tier = {
+                            int(tier): int(pts) for tier, pts in raw_tier_points.items()
+                        }
+                    except (TypeError, ValueError) as exc:
+                        logging.error(
+                            f"Invalid points_by_tier for Succotash source {s_name}: {exc}"
+                        )
+                        continue
+
+                try:
+                    succotash_source = SuccotashQuestionSource(
+                        s_name,
+                        s_weight,
+                        succotash_client,
+                        mode=source_config.get("mode", "bank"),
+                        difficulty=source_config.get("difficulty", "easy"),
+                        topic=source_config.get("topic"),
+                        article=source_config.get("article"),
+                        featured_date=source_config.get("featured_date"),
+                        category=source_config.get("category"),
+                        category_prefix=source_config.get("category_prefix"),
+                        on_shortfall=source_config.get("on_shortfall", "enqueue"),
+                        proactive_topup=bool(
+                            source_config.get("proactive_topup", True)
+                        ),
+                        poll_timeout=float(source_config.get("poll_timeout", 180.0)),
+                        max_difficulty_tier=source_config.get("max_difficulty_tier"),
+                        default_points=default_points,
+                        points_by_tier=points_by_tier,
+                    )
+                except ValueError as exc:
+                    logging.error(
+                        f"Failed to configure Succotash source {s_name}: {exc}"
+                    )
+                    continue
+
+                sources.append(succotash_source)
+                logging.info(
+                    f"Added Succotash source: {s_name} "
+                    f"(weight={s_weight}, mode={succotash_source.mode}, difficulty={succotash_source.difficulty})"
                 )
 
         if not sources:

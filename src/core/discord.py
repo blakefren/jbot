@@ -719,7 +719,9 @@ async def discord_bot_async(
     player_manager: "PlayerManager",
 ):
     """Main function to initialize and run the bot."""
+    from src.cfg.main import MissingConfigurationError
     from src.core.gemini_manager import DEFAULT_GEMINI_MODEL, GeminiManager
+    from src.core.succotash_client import SuccotashClient
 
     gemini_manager = None
     try:
@@ -733,8 +735,21 @@ async def discord_bot_async(
     except ValueError as e:
         logging.warning(f"Could not initialize GeminiManager: {e}")
 
+    succotash_client = None
+    try:
+        succotash_api_key = config.get_succotash_api_key()
+        if isinstance(succotash_api_key, str) and succotash_api_key:
+            succotash_client = SuccotashClient(
+                api_key=succotash_api_key,
+                base_url=config.get_succotash_api_url(),
+            )
+    except (ValueError, MissingConfigurationError) as e:
+        logging.warning(f"Could not initialize SuccotashClient: {e}")
+
     # Load all sources from TOML configuration
-    sources = config.parse_question_sources(gemini_manager)
+    sources = config.parse_question_sources(
+        gemini_manager, succotash_client=succotash_client
+    )
 
     question_selector = QuestionSelector(
         sources=sources,
