@@ -88,6 +88,7 @@ class GameRunner:
         """
         used_hashes = self.data_manager.get_used_question_hashes()
         used_external_ids = self.data_manager.get_used_external_ids()
+        today = self.data_manager.get_today()
         # Fetch configured days of answers to avoid duplicates in AI generation
         history_days = int(self.config.get("JBOT_RIDDLE_HISTORY_DAYS"))
         recent_answers = self.data_manager.get_recent_answers(limit=history_days)
@@ -99,6 +100,7 @@ class GameRunner:
                 exclude_hashes=used_hashes,
                 previous_answers=recent_answers,
                 exclude_external_ids=used_external_ids,
+                target_date=today,
             )
 
             if not question:

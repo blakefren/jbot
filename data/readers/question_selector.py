@@ -1,3 +1,4 @@
+from datetime import date
 import random
 from typing import Optional
 from data.readers.question import Question
@@ -159,6 +160,7 @@ class QuestionSelector:
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Question:
         """
         Returns a random question from the configured sources with positive weight.
@@ -170,6 +172,7 @@ class QuestionSelector:
             exclude_hashes: Set of question hashes (as strings) to exclude from selection.
             previous_answers: List of recent answers to avoid duplicating (for generative sources).
             exclude_external_ids: Set of external source IDs (e.g. Succotash UUIDs) to exclude.
+            target_date: Optional calendar date (in bot timezone) for date-aware sources.
 
         Returns:
             A randomly selected Question, or None if no questions are available.
@@ -201,6 +204,7 @@ class QuestionSelector:
                     exclude_hashes=exclude_hashes,
                     previous_answers=previous_answers,
                     exclude_external_ids=exclude_external_ids,
+                    target_date=target_date,
                 )
             except Exception as exc:
                 logging.error(

@@ -136,3 +136,16 @@ difficulty = "easy"
 weight = 0.0
 on_shortfall = "enqueue"
 proactive_topup = true
+
+# Rolling current-events news trivia (calibrating — keep weight = 0.0 until ready)
+[[source]]
+name = "succotash_news"
+type = "succotash"
+mode = "news"
+difficulty = "easy"
+weight = 0.0
+category_prefix = "In the News"
+news_lookback_days = 7
+news_topic_template = "{month} {year} current events"
+on_shortfall = "enqueue"
+proactive_topup = true

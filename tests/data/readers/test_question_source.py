@@ -1,3 +1,4 @@
+from datetime import date
 import unittest
 from unittest.mock import MagicMock, patch, mock_open
 from data.readers.question import Question
@@ -6,6 +7,7 @@ from data.readers.question_source import (
     GeminiQuestionSource,
     LazyFileQuestionSource,
     SuccotashQuestionSource,
+    resolve_news_topic,
 )
 from src.core.succotash_client import (
     SuccotashDrawResult,
@@ -368,3 +370,86 @@ class TestSuccotashQuestionSource(unittest.TestCase):
 
         self.mock_client.wait_for_job.side_effect = SuccotashError("timeout")
         self.assertIsNone(source.get_question())
+
+    def test_resolve_news_topic_lookback_and_template(self):
+        # Mid-month stays in current month
+        self.assertEqual(
+            resolve_news_topic(date(2026, 12, 23)),
+            ("December 2026 current events", "December 2026"),
+        )
+        # Early January rolls back across year boundary to December
+        self.assertEqual(
+            resolve_news_topic(date(2027, 1, 3)),
+            ("December 2026 current events", "December 2026"),
+        )
+        # Boundary: day 7 looks back, day 8 stays in current month
+        self.assertEqual(
+            resolve_news_topic(date(2026, 5, 7)),
+            ("April 2026 current events", "April 2026"),
+        )
+        self.assertEqual(
+            resolve_news_topic(date(2026, 5, 8)),
+            ("May 2026 current events", "May 2026"),
+        )
+        # lookback_days=0 disables lookback; custom template honored
+        self.assertEqual(
+            resolve_news_topic(
+                date(2027, 1, 1), lookback_days=0, topic_template="{month} {year} news"
+            ),
+            ("January 2027 news", "January 2027"),
+        )
+
+    def test_news_mode_resolves_topic_from_target_date_and_formats_category(self):
+        source = SuccotashQuestionSource(
+            "succotash_news",
+            0.0,
+            self.mock_client,
+            mode="news",
+            difficulty="easy",
+            category_prefix="In the News",
+            news_lookback_days=7,
+        )
+
+        # Specific sub-category is appended after the news period header
+        raw_science = SuccotashQuestion(
+            id="uuid-news-1",
+            article_title="Artemis program",
+            question_text="Which spacecraft launched in December 2026?",
+            answer="Orion",
+            category="SCIENCE",
+            difficulty_tier=2,
+        )
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="topic",
+            target="December 2026 current events",
+            questions=[raw_science],
+        )
+
+        q1 = source.get_question(target_date=date(2027, 1, 4))
+        self.assertIsNotNone(q1)
+        self.assertEqual(
+            self.mock_client.draw_questions.call_args.kwargs["topic"],
+            "December 2026 current events",
+        )
+        self.assertEqual(q1.category, "In the News (December 2026) | SCIENCE")
+        self.assertEqual(q1.metadata["period_label"], "December 2026")
+        self.assertEqual(q1.clue_value, 200)
+
+        # Generic sub-category like "CURRENT EVENTS" is not duplicated
+        raw_generic = SuccotashQuestion(
+            id="uuid-news-2",
+            article_title="December 2026",
+            question_text="Who won the election?",
+            answer="Candidate X",
+            category="CURRENT EVENTS",
+            difficulty_tier=1,
+        )
+        self.mock_client.draw_questions.return_value = SuccotashDrawResult(
+            status="ready",
+            source="topic",
+            questions=[raw_generic],
+        )
+        q2 = source.get_question(target_date=date(2026, 12, 23))
+        self.assertEqual(q2.category, "In the News (December 2026)")
+        self.assertEqual(q2.clue_value, 100)

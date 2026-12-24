@@ -682,6 +682,7 @@ class TestGameRunner(GameRunnerTestBase):
             exclude_hashes=used_hashes,
             previous_answers=ANY,
             exclude_external_ids=set(),
+            target_date=self.data_manager.get_today(),
         )
 
     def test_get_valid_question_excludes_invalid_external_id_on_retry(self):
@@ -716,7 +717,10 @@ class TestGameRunner(GameRunnerTestBase):
         seen_external_ids = []
 
         def fake_select(
-            exclude_hashes=None, previous_answers=None, exclude_external_ids=None
+            exclude_hashes=None,
+            previous_answers=None,
+            exclude_external_ids=None,
+            target_date=None,
         ):
             seen_external_ids.append(set(exclude_external_ids or ()))
             return bad if len(seen_external_ids) == 1 else good

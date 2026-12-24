@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from datetime import date, timedelta
 from typing import Optional
 from data.readers.question import Question
 import random
@@ -26,6 +27,7 @@ class QuestionSource(ABC):
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Question | None:
         """
         Retrieves a question from this source.
@@ -53,6 +55,7 @@ class StaticQuestionSource(QuestionSource):
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Question | None:
         if not self.questions:
             logging.warning(f"StaticQuestionSource '{self.name}' has no questions.")
@@ -99,6 +102,7 @@ class LazyFileQuestionSource(QuestionSource):
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Question | None:
         questions = self._loader(**self._loader_kwargs)
 
@@ -161,6 +165,7 @@ class GeminiQuestionSource(QuestionSource):
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Optional[Question]:
         if not self.gemini_manager:
             logging.error(f"GeminiQuestionSource '{self.name}' has no GeminiManager.")
@@ -236,6 +241,38 @@ DEFAULT_SUCCOTASH_POINTS_BY_TIER: dict[int, int] = {
 }
 
 
+DEFAULT_NEWS_LOOKBACK_DAYS = 7
+DEFAULT_NEWS_TOPIC_TEMPLATE = "{month} {year} current events"
+_GENERIC_NEWS_CATEGORIES = frozenset({"news", "current events", "in the news"})
+
+
+def resolve_news_topic(
+    target_date: date,
+    *,
+    lookback_days: int = DEFAULT_NEWS_LOOKBACK_DAYS,
+    topic_template: str = DEFAULT_NEWS_TOPIC_TEMPLATE,
+) -> tuple[str, str]:
+    """Return (succotash_topic, period_label) for a rolling monthly news query.
+
+    When ``target_date.day <= lookback_days``, falls back to the previous month
+    so early-month draws target a month with richer Wikipedia coverage.
+    """
+    ref_date = target_date
+    if lookback_days > 0 and target_date.day <= lookback_days:
+        ref_date = target_date.replace(day=1) - timedelta(days=1)
+
+    month_name = ref_date.strftime("%B")
+    year_str = str(ref_date.year)
+    period_label = f"{month_name} {year_str}"
+    topic = topic_template.format(
+        month=month_name,
+        year=year_str,
+        period=period_label,
+        date=target_date.isoformat(),
+    )
+    return topic, period_label
+
+
 def _easiest_sort_key(raw_q) -> tuple[int, float]:
     tier = raw_q.difficulty_tier if raw_q.difficulty_tier is not None else 99
     score = raw_q.difficulty_score if raw_q.difficulty_score is not None else 999.0
@@ -245,7 +282,7 @@ def _easiest_sort_key(raw_q) -> tuple[int, float]:
 class SuccotashQuestionSource(QuestionSource):
     """A source that draws verified trivia questions from the Succotash API."""
 
-    VALID_MODES = frozenset({"bank", "topic", "article", "featured_date"})
+    VALID_MODES = frozenset({"bank", "topic", "article", "featured_date", "news"})
 
     def __init__(
         self,
@@ -260,6 +297,8 @@ class SuccotashQuestionSource(QuestionSource):
         featured_date: str | None = None,
         category: str | None = None,
         category_prefix: str | None = None,
+        news_lookback_days: int = DEFAULT_NEWS_LOOKBACK_DAYS,
+        news_topic_template: str = DEFAULT_NEWS_TOPIC_TEMPLATE,
         on_shortfall: str = "enqueue",
         proactive_topup: bool = True,
         poll_interval: float = 2.0,
@@ -282,6 +321,8 @@ class SuccotashQuestionSource(QuestionSource):
         self.featured_date = featured_date
         self.category = category
         self.category_prefix = category_prefix
+        self.news_lookback_days = int(news_lookback_days)
+        self.news_topic_template = news_topic_template
         self.on_shortfall = on_shortfall
         self.proactive_topup = proactive_topup
         self.poll_interval = poll_interval
@@ -302,9 +343,19 @@ class SuccotashQuestionSource(QuestionSource):
             return DEFAULT_SUCCOTASH_POINTS_BY_TIER[difficulty_tier]
         return 100
 
-    def _selector_kwargs(self) -> dict[str, str] | None:
+    def _selector_kwargs(
+        self, target_date: date | None = None
+    ) -> tuple[dict[str, str], str | None] | None:
         if self.mode == "bank":
-            return {}
+            return {}, None
+        if self.mode == "news":
+            ref_date = target_date or date.today()
+            news_topic, period_label = resolve_news_topic(
+                ref_date,
+                lookback_days=self.news_lookback_days,
+                topic_template=self.news_topic_template,
+            )
+            return {"topic": news_topic}, period_label
         if self.mode == "topic":
             if not self.topic:
                 logging.error(
@@ -312,7 +363,7 @@ class SuccotashQuestionSource(QuestionSource):
                     self.name,
                 )
                 return None
-            return {"topic": self.topic}
+            return {"topic": self.topic}, None
         if self.mode == "article":
             if not self.article:
                 logging.error(
@@ -320,14 +371,14 @@ class SuccotashQuestionSource(QuestionSource):
                     self.name,
                 )
                 return None
-            return {"article": self.article}
+            return {"article": self.article}, None
         if not self.featured_date:
             logging.error(
                 "SuccotashQuestionSource '%s' requires 'featured_date' for mode='featured_date'.",
                 self.name,
             )
             return None
-        return {"featured_date": self.featured_date}
+        return {"featured_date": self.featured_date}, None
 
     def to_question(
         self,
@@ -335,13 +386,24 @@ class SuccotashQuestionSource(QuestionSource):
         *,
         target: str | None = None,
         draw_source: str | None = None,
+        period_label: str | None = None,
     ) -> Question:
         base_category = raw_q.category or raw_q.article_title or "General Knowledge"
-        category = (
-            f"{self.category_prefix} | {base_category}"
-            if self.category_prefix
-            else base_category
-        )
+        if self.mode == "news":
+            prefix = self.category_prefix or "In the News"
+            header = f"{prefix} ({period_label})" if period_label else prefix
+            if (
+                raw_q.category
+                and raw_q.category.strip().lower() not in _GENERIC_NEWS_CATEGORIES
+            ):
+                category = f"{header} | {raw_q.category.strip()}"
+            else:
+                category = header
+        elif self.category_prefix:
+            category = f"{self.category_prefix} | {base_category}"
+        else:
+            category = base_category
+
         metadata = {
             "succotash_id": raw_q.id,
             "article_title": raw_q.article_title,
@@ -354,6 +416,7 @@ class SuccotashQuestionSource(QuestionSource):
             "blind_solved": raw_q.blind_solved,
             "target": target,
             "draw_source": draw_source,
+            "period_label": period_label,
         }
         metadata = {k: v for k, v in metadata.items() if v is not None}
 
@@ -373,6 +436,7 @@ class SuccotashQuestionSource(QuestionSource):
         exclude_hashes: set[str] = None,
         previous_answers: list[str] = None,
         exclude_external_ids: set[str] | None = None,
+        target_date: date | None = None,
     ) -> Optional[Question]:
         from src.core.succotash_client import SuccotashError
 
@@ -382,9 +446,10 @@ class SuccotashQuestionSource(QuestionSource):
             )
             return None
 
-        selector_kwargs = self._selector_kwargs()
-        if selector_kwargs is None:
+        resolved = self._selector_kwargs(target_date=target_date)
+        if resolved is None:
             return None
+        selector_kwargs, period_label = resolved
 
         exclude_ids = sorted(exclude_external_ids) if exclude_external_ids else []
 
@@ -402,7 +467,7 @@ class SuccotashQuestionSource(QuestionSource):
             logging.warning("Succotash draw failed for source '%s': %s", self.name, exc)
             return None
 
-        target = draw_result.target
+        target = draw_result.target or selector_kwargs.get("topic")
         draw_source = draw_result.source
         difficulty_notice = draw_result.difficulty_notice
         candidates = draw_result.questions
@@ -467,7 +532,12 @@ class SuccotashQuestionSource(QuestionSource):
                 )
                 continue
 
-            question = self.to_question(raw_q, target=target, draw_source=draw_source)
+            question = self.to_question(
+                raw_q,
+                target=target,
+                draw_source=draw_source,
+                period_label=period_label,
+            )
             if exclude_hashes and str(question.id) in exclude_hashes:
                 logging.info(
                     "Skipping Succotash question id=%s already present in local hashes.",

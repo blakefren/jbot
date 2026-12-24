@@ -86,6 +86,7 @@ class TestGameRunnerResetQuestion(unittest.TestCase):
             exclude_hashes={str(self.initial_question.id)},
             previous_answers=ANY,
             exclude_external_ids=set(),
+            target_date=self.data_manager.get_today(),
         )
         new_id = self.data_manager.get_todays_daily_question()[1]
         self.assertEqual(self._daily_question_ids(), [self.initial_id, new_id])

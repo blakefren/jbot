@@ -483,6 +483,16 @@ category_prefix = "Spotlight"
 points_by_tier = { "1" = 120, "2" = 240 }
 
 [[source]]
+name = "succotash_news"
+type = "succotash"
+mode = "news"
+difficulty = "easy"
+weight = 0.0
+category_prefix = "In the News"
+news_lookback_days = 5
+news_topic_template = "{month} {year} news"
+
+[[source]]
 name = "succotash_bad_mode"
 type = "succotash"
 mode = "bogus"
@@ -504,11 +514,11 @@ points_by_tier = { "not_an_int" = 100 }
 
             # With client: valid succotash sources load, invalid configs skip
             sources = config.parse_question_sources(None, succotash_client=mock_client)
-            self.assertEqual(len(sources), 2)
+            self.assertEqual(len(sources), 3)
             self.assertTrue(
                 all(isinstance(s, SuccotashQuestionSource) for s in sources)
             )
-            easy, custom = sources
+            easy, custom, news = sources
             self.assertEqual(easy.name, "succotash_easy")
             self.assertEqual(easy.weight, 0.0)
             self.assertEqual(easy.difficulty, "easy")
@@ -518,6 +528,10 @@ points_by_tier = { "not_an_int" = 100 }
             self.assertEqual(custom.topic, "star wars")
             self.assertEqual(custom.category_prefix, "Spotlight")
             self.assertEqual(custom.points_by_tier, {1: 120, 2: 240})
+            self.assertEqual(news.name, "succotash_news")
+            self.assertEqual(news.mode, "news")
+            self.assertEqual(news.news_lookback_days, 5)
+            self.assertEqual(news.news_topic_template, "{month} {year} news")
 
 
 if __name__ == "__main__":

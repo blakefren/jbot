@@ -353,7 +353,10 @@ class TestQuestionSelector(unittest.TestCase):
         selector = QuestionSelector(sources=[failing, raising, healthy])
         mock_uniform.return_value = 1.0  # Always picks first remaining source
 
-        q = selector.get_random_question(exclude_external_ids={"ext-1"})
+        q = selector.get_random_question(
+            exclude_external_ids={"ext-1"},
+            target_date=datetime.date(2026, 12, 23),
+        )
 
         self.assertEqual(q, self.questions[2])
         failing.get_question.assert_called_once()
@@ -362,6 +365,7 @@ class TestQuestionSelector(unittest.TestCase):
             exclude_hashes=None,
             previous_answers=None,
             exclude_external_ids={"ext-1"},
+            target_date=datetime.date(2026, 12, 23),
         )
 
 

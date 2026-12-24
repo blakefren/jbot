@@ -387,6 +387,12 @@ class ConfigReader:
                         featured_date=source_config.get("featured_date"),
                         category=source_config.get("category"),
                         category_prefix=source_config.get("category_prefix"),
+                        news_lookback_days=int(
+                            source_config.get("news_lookback_days", 7)
+                        ),
+                        news_topic_template=source_config.get(
+                            "news_topic_template", "{month} {year} current events"
+                        ),
                         on_shortfall=source_config.get("on_shortfall", "enqueue"),
                         proactive_topup=bool(
                             source_config.get("proactive_topup", True)
