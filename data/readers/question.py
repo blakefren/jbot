@@ -16,6 +16,8 @@ class Question:
         data_source: str = "unknown",
         metadata: dict = None,
         is_valid: bool = True,
+        alternative_answers: list[str] | None = None,
+        external_id: str | None = None,
     ):
         """
         Initializes a Question object.
@@ -32,6 +34,9 @@ class Question:
                                        related to the question (e.g., air_date, episode_number).
                                        Defaults to an empty dictionary if None is provided.
             is_valid (bool, optional): Whether the question is considered valid. Defaults to True.
+            alternative_answers (list[str], optional): Additional accepted answer strings supplied
+                                                       by the question source.
+            external_id (str, optional): External source identifier (e.g., Succotash UUID).
         """
         if not isinstance(question, str) or not question:
             raise ValueError("Question must be a non-empty string.")
@@ -50,6 +55,14 @@ class Question:
         self.data_source = data_source
         self.metadata = metadata if metadata is not None else {}
         self.is_valid = is_valid
+        self.alternative_answers = [
+            str(a).strip() for a in (alternative_answers or []) if str(a).strip()
+        ]
+        self.external_id = (
+            str(external_id).strip()
+            if external_id is not None and str(external_id).strip()
+            else None
+        )
         # Hash the question and answer to create a unique ID
         # https://stackoverflow.com/questions/2511058/persistent-hashing-of-strings-in-python
         self.id = int(

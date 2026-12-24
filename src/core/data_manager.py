@@ -134,6 +134,22 @@ class DataManager:
     def _serialize_item_bank(items: list[str] | tuple[str, ...]) -> str:
         return json.dumps([str(item) for item in items])
 
+    @staticmethod
+    def _parse_metadata(raw: str | None) -> dict:
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def _serialize_metadata(metadata: dict | None) -> str | None:
+        if not metadata:
+            return None
+        return json.dumps(metadata, sort_keys=True)
+
     def load_players(self) -> dict:
         """
         Reads the players table and returns a dictionary of Player objects keyed by discord_id.
@@ -347,8 +363,11 @@ class DataManager:
         else:
             # Insert the new question and get its ID
             insert_query = """
-                INSERT INTO questions (question_text, answer_text, category, value, source, hint_text, question_hash)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO questions (
+                    question_text, answer_text, category, value, source,
+                    hint_text, question_hash, external_id, metadata
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
             _, question_id = self._db.execute_update(
                 insert_query,
@@ -360,8 +379,23 @@ class DataManager:
                     question.data_source,
                     question.hint,
                     str(question.id),  # Hash
+                    question.external_id,
+                    self._serialize_metadata(question.metadata),
                 ),
             )
+            if (
+                question_id is not None
+                and not mark_as_used_only
+                and question.alternative_answers
+            ):
+                seen = {question.answer.strip().lower()}
+                added_by = question.data_source or "source"
+                for alt in question.alternative_answers:
+                    cleaned = str(alt).strip()
+                    normalized = cleaned.lower()
+                    if cleaned and normalized not in seen:
+                        seen.add(normalized)
+                        self.add_alternative_answer(question_id, cleaned, added_by)
 
         if mark_as_used_only:
             return None
@@ -833,6 +867,9 @@ class DataManager:
             clue_value=q_data["value"],
             data_source=q_data["source"],
             hint=q_data["hint_text"],
+            metadata=self._parse_metadata(q_data.get("metadata")),
+            alternative_answers=self.get_alternative_answers(question_id),
+            external_id=q_data.get("external_id"),
         )
 
     def get_todays_daily_question(self) -> Optional[tuple[Question, int, int]]:
@@ -953,6 +990,21 @@ class DataManager:
         if not results:
             return set()
         return {row["question_hash"] for row in results}
+
+    def get_used_external_ids(self, source_prefix: str | None = None) -> set[str]:
+        """Retrieves all external IDs previously logged in the questions table."""
+        if source_prefix:
+            query = (
+                "SELECT external_id FROM questions "
+                "WHERE external_id IS NOT NULL AND source LIKE ?"
+            )
+            results = self._db.execute_query(query, (f"{source_prefix}%",))
+        else:
+            query = "SELECT external_id FROM questions WHERE external_id IS NOT NULL"
+            results = self._db.execute_query(query)
+        if not results:
+            return set()
+        return {row["external_id"] for row in results if row.get("external_id")}
 
     def assign_role_to_player(self, player_id: str, role_name: str):
         """

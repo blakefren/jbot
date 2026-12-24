@@ -63,6 +63,22 @@ class TestQuestion(unittest.TestCase):
         )
         self.assertIn("Hint: H", str(q_with_hint))
 
+    def test_question_alternative_answers_and_external_id(self):
+        q = Question(
+            question="Q",
+            answer="A",
+            category="C",
+            clue_value=100,
+            alternative_answers=[" Alt 1 ", "", "   ", "Alt 2"],
+            external_id="  uuid-123  ",
+        )
+        self.assertEqual(q.alternative_answers, ["Alt 1", "Alt 2"])
+        self.assertEqual(q.external_id, "uuid-123")
+
+        q_blank = Question(question="Q", answer="A", category="C", external_id="   ")
+        self.assertEqual(q_blank.alternative_answers, [])
+        self.assertIsNone(q_blank.external_id)
+
 
 if __name__ == "__main__":
     unittest.main()

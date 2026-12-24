@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS questions (
     category TEXT,
     value INTEGER,
     source TEXT,
+    external_id TEXT,
+    metadata TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

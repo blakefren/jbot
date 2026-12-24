@@ -1688,6 +1688,79 @@ class TestGameRunnerRollbackOnSkip(unittest.TestCase):
 
         self.assertEqual(self._alice(), (250, 8))
 
+    def test_succotash_question_persists_external_id_metadata_and_alternates_with_replay_parity(
+        self,
+    ):
+        q = Question(
+            question="Which studio distributed Star Wars in 1977?",
+            answer="20th Century Fox",
+            category="FILM HISTORY",
+            clue_value=200,
+            data_source="succotash:succotash_easy",
+            metadata={
+                "succotash_id": "uuid-sw-1",
+                "article_title": "Star Wars (film)",
+                "section_title": "Production > Development",
+                "section_url": "https://en.wikipedia.org/wiki/Star_Wars_(film)#Development",
+                "verbatim_quote": "20th Century Fox agreed to finance it.",
+                "difficulty_tier": 2,
+            },
+            alternative_answers=[
+                "Twentieth Century-Fox",
+                "Fox",
+                "20th Century Fox",  # Duplicate of primary answer — skipped
+                "fox",  # Case-insensitive duplicate — skipped
+            ],
+            external_id="uuid-sw-1",
+        )
+        self.mock_qs.get_random_question.return_value = q
+        self.gr.set_daily_question()
+
+        loaded, daily_q_id, question_db_id = self.dm.get_todays_daily_question()
+        self.assertEqual(loaded.external_id, "uuid-sw-1")
+        self.assertEqual(
+            loaded.metadata["section_url"],
+            "https://en.wikipedia.org/wiki/Star_Wars_(film)#Development",
+        )
+        self.assertEqual(
+            self.dm.get_alternative_answers(question_db_id),
+            ["Twentieth Century-Fox", "Fox"],
+        )
+        self.assertEqual(loaded.alternative_answers, ["Twentieth Century-Fox", "Fox"])
+        self.assertEqual(self.dm.get_used_external_ids(), {"uuid-sw-1"})
+        self.assertEqual(
+            self.dm.get_used_external_ids(source_prefix="succotash:"), {"uuid-sw-1"}
+        )
+        self.assertEqual(self.dm.get_used_external_ids(source_prefix="other:"), set())
+
+        # Live guess matching a seeded Succotash alternate succeeds and matches replay.
+        is_correct, num_guesses, points, _ = self.gr.handle_guess(
+            "alice", "Alice", "Fox"
+        )
+        self.assertTrue(is_correct)
+        self.assertEqual(num_guesses, 1)
+        self.assertGreater(points, 0)
+        self.assertIn("Twentieth Century-Fox", self.gr.format_answer(loaded))
+
+        self.gr.end_daily_game()
+        self.assertEqual(self.gr.verify_daily_play(daily_q_id), [])
+
+    def test_mark_as_used_only_records_external_id_without_seeding_alternates(self):
+        rejected = Question(
+            question="Broken Succotash Q?",
+            answer="Broken A",
+            category="TEST",
+            clue_value=100,
+            data_source="succotash:succotash_easy (Invalid)",
+            alternative_answers=["Alt"],
+            external_id="uuid-rejected",
+            is_valid=False,
+        )
+        self.assertIsNone(self.dm.log_daily_question(rejected, mark_as_used_only=True))
+        self.assertIn("uuid-rejected", self.dm.get_used_external_ids())
+        rows = self.db.execute_query("SELECT COUNT(*) AS n FROM alternative_answers")
+        self.assertEqual(rows[0]["n"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

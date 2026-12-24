@@ -63,6 +63,7 @@ class Database:
         self._create_tables()
         self._ensure_event_sequence_columns()
         self._ensure_item_bank_columns()
+        self._ensure_question_metadata_columns()
 
     @contextmanager
     def transaction(self):
@@ -134,6 +135,17 @@ class Database:
                 with self.conn:
                     self.conn.execute(
                         f"ALTER TABLE {table} ADD COLUMN item_bank TEXT NOT NULL DEFAULT '[]'"
+                    )
+
+    def _ensure_question_metadata_columns(self):
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(questions)")}
+        if not columns:
+            return
+        for column_name in ("external_id", "metadata"):
+            if column_name not in columns:
+                with self.conn:
+                    self.conn.execute(
+                        f"ALTER TABLE questions ADD COLUMN {column_name} TEXT"
                     )
 
     def _connect(self):

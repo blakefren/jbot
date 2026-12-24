@@ -70,6 +70,43 @@ class TestDatabase(unittest.TestCase):
             db = Database(path)
             db.close()
 
+    def test_existing_database_gets_nullable_question_metadata_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "legacy_questions.db")
+            with open(
+                os.path.join(project_root, "db", "schema.sql"), encoding="utf-8"
+            ) as file:
+                legacy_schema = (
+                    file.read()
+                    .replace("    external_id TEXT,\n", "")
+                    .replace("    metadata TEXT,\n", "")
+                )
+            connection = sqlite3.connect(path)
+            with connection:
+                connection.executescript(legacy_schema)
+                connection.execute(
+                    "INSERT INTO questions (question_hash, question_text, answer_text, category, value, source) "
+                    "VALUES ('h1', 'Old Q?', 'Old A', 'Cat', 100, 'file')"
+                )
+            connection.close()
+
+            db = Database(path)
+            try:
+                columns = [
+                    row["name"]
+                    for row in db.execute_query("PRAGMA table_info(questions)")
+                ]
+                self.assertIn("external_id", columns)
+                self.assertIn("metadata", columns)
+                row = db.execute_query("SELECT external_id, metadata FROM questions")[0]
+                self.assertIsNone(row["external_id"])
+                self.assertIsNone(row["metadata"])
+            finally:
+                db.close()
+
+            db = Database(path)
+            db.close()
+
     def test_event_sequences_persist_across_database_restart(self):
         from src.core.data_manager import DataManager
 
