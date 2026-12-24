@@ -1,0 +1,222 @@
+# Special Dates & Holiday Trivia Schedule
+# Gated by JBOT_ENABLE_SPECIAL_DATES in .env (False by default).
+# Rules are evaluated in order — first matching entry wins.
+#
+# Supported rules:
+#   - fixed:          month (1..12), day (1..31)
+#   - nth_weekday:    month (1..12), weekday (monday..sunday), nth (1..5 or -1 for last)
+#   - easter:         optional offset_days (default 0 = Easter Sunday)
+#   - weekday_on_day: weekday (monday..sunday), day (1..31), optional month (1..12)
+
+[[special_date]]
+name = "New Year's Day"
+rule = "fixed"
+month = 1
+day = 1
+topic = "New Year's Day traditions and history"
+category = "Holiday Special — New Year's Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Martin Luther King Jr. Day"
+rule = "nth_weekday"
+month = 1
+weekday = "monday"
+nth = 3
+topic = "Martin Luther King Jr. and the civil rights movement"
+category = "Holiday Special — MLK Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Valentine's Day"
+rule = "fixed"
+month = 2
+day = 14
+topic = "Valentine's Day history and romance traditions"
+category = "Holiday Special — Valentine's Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Presidents' Day"
+rule = "nth_weekday"
+month = 2
+weekday = "monday"
+nth = 3
+topic = "U.S. presidents history and trivia"
+category = "Holiday Special — Presidents' Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Pi Day"
+rule = "fixed"
+month = 3
+day = 14
+topic = "Pi mathematical constant and famous mathematicians"
+category = "Holiday Special — Pi Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "St. Patrick's Day"
+rule = "fixed"
+month = 3
+day = 17
+topic = "St. Patrick's Day and Irish culture"
+category = "Holiday Special — St. Patrick's Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "April Fools' Day"
+rule = "fixed"
+month = 4
+day = 1
+topic = "famous April Fools' Day hoaxes and pranks"
+category = "Holiday Special — April Fools' Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Easter"
+rule = "easter"
+topic = "Easter traditions, history, and symbols"
+category = "Holiday Special — Easter"
+difficulty = "easy"
+
+[[special_date]]
+name = "Earth Day"
+rule = "fixed"
+month = 4
+day = 22
+topic = "Earth Day environmental history and nature"
+category = "Holiday Special — Earth Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Star Wars Day"
+rule = "fixed"
+month = 5
+day = 4
+topic = "Star Wars films and characters"
+category = "Holiday Special — Star Wars Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Mother's Day"
+rule = "nth_weekday"
+month = 5
+weekday = "sunday"
+nth = 2
+topic = "Mother's Day history and famous mothers"
+category = "Holiday Special — Mother's Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Memorial Day"
+rule = "nth_weekday"
+month = 5
+weekday = "monday"
+nth = -1
+topic = "Memorial Day history and observances"
+category = "Holiday Special — Memorial Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Juneteenth"
+rule = "fixed"
+month = 6
+day = 19
+topic = "Juneteenth history and emancipation"
+category = "Holiday Special — Juneteenth"
+difficulty = "easy"
+
+[[special_date]]
+name = "Father's Day"
+rule = "nth_weekday"
+month = 6
+weekday = "sunday"
+nth = 3
+topic = "Father's Day history and famous fathers"
+category = "Holiday Special — Father's Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Independence Day"
+rule = "fixed"
+month = 7
+day = 4
+topic = "Fourth of July and American Revolution history"
+category = "Holiday Special — Independence Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Labor Day"
+rule = "nth_weekday"
+month = 9
+weekday = "monday"
+nth = 1
+topic = "Labor Day and American labor movement history"
+category = "Holiday Special — Labor Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Mean Girls Day"
+rule = "fixed"
+month = 10
+day = 3
+topic = "Mean Girls 2004 film"
+category = "Holiday Special — Mean Girls Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Halloween"
+rule = "fixed"
+month = 10
+day = 31
+topic = "Halloween traditions, folklore, and pop culture"
+category = "Holiday Special — Halloween"
+difficulty = "easy"
+
+[[special_date]]
+name = "Veterans Day"
+rule = "fixed"
+month = 11
+day = 11
+topic = "Veterans Day and Armistice Day history"
+category = "Holiday Special — Veterans Day"
+difficulty = "easy"
+
+[[special_date]]
+name = "Thanksgiving"
+rule = "nth_weekday"
+month = 11
+weekday = "thursday"
+nth = 4
+topic = "Thanksgiving traditions and history"
+category = "Holiday Special — Thanksgiving"
+difficulty = "easy"
+
+[[special_date]]
+name = "Christmas"
+rule = "fixed"
+month = 12
+day = 25
+topic = "Christmas traditions, history, and holiday movies"
+category = "Holiday Special — Christmas"
+difficulty = "easy"
+
+[[special_date]]
+name = "New Year's Eve"
+rule = "fixed"
+month = 12
+day = 31
+topic = "New Year's Eve celebrations and Times Square ball drop"
+category = "Holiday Special — New Year's Eve"
+difficulty = "easy"
+
+# Recurring themed dates (placed after specific holidays so holidays take precedence)
+[[special_date]]
+name = "Friday the 13th"
+rule = "weekday_on_day"
+weekday = "friday"
+day = 13
+topic = "classic horror movies and slasher films"
+category = "Friday the 13th — Horror Movies"
+difficulty = "easy"
