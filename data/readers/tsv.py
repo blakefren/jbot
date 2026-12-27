@@ -31,9 +31,9 @@ def read_jeopardy_questions(
     Args:
         file_path: Path to the TSV file containing Jeopardy! questions.
         difficulty: Difficulty level - "easy", "medium", or "hard".
-                   - "easy": Questions at positions 1-2 of 5 in each category
-                   - "medium": Questions at positions 3-4 of 5 in each category
-                   - "hard": Questions at position 5 of 5 + Final Jeopardy
+                   - "easy": Questions at position 1 of 5 in each category
+                   - "medium": Questions at positions 2-3 of 5 in each category
+                   - "hard": Questions at positions 4-5 of 5 + Final Jeopardy
         final_jeopardy_score: Point value to assign to Final Jeopardy questions (default 300).
 
     Returns:
@@ -111,13 +111,13 @@ def read_jeopardy_questions(
         for position, row in enumerate(sorted_rows, start=1):
             include_question = False
 
-            if difficulty == "easy" and position in (1, 2):
+            if difficulty == "easy" and position == 1:
                 include_question = True
                 normalized_points = 200
-            elif difficulty == "medium" and position in (3, 4):
+            elif difficulty == "medium" and position in (2, 3):
                 include_question = True
                 normalized_points = 200
-            elif difficulty == "hard" and position == 5:
+            elif difficulty == "hard" and position in (4, 5):
                 include_question = True
                 normalized_points = 300
 

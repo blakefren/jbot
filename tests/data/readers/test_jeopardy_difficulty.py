@@ -74,15 +74,15 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
             "FINAL CATEGORY 2\t0\tFinal-Q2\tFinal-A2\tFinal Jeopardy!\t2020-01-15\t0\n"
         )
 
-    def test_easy_difficulty_returns_positions_1_and_2(self):
-        """Test that 'easy' difficulty returns only positions 1 and 2 from each category."""
+    def test_easy_difficulty_returns_position_1(self):
+        """Test that 'easy' difficulty returns only position 1 from each category."""
         with patch("builtins.open", mock_open(read_data=self.mock_data)):
             questions = read_jeopardy_questions("dummy.tsv", difficulty="easy")
 
-            # Should get positions 1-2 from 8 categories = 16 questions
-            self.assertEqual(len(questions), 16)
+            # Should get position 1 from 8 categories = 8 questions
+            self.assertEqual(len(questions), 8)
 
-            # All questions should have normalized clue_value of 100
+            # All questions should have normalized clue_value of 200
             for q in questions:
                 self.assertEqual(
                     q.clue_value,
@@ -90,14 +90,14 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
                     f"Easy question should have clue_value=200, got {q.clue_value} for {q.question}",
                 )
 
-            # Verify we got positions 1 and 2
+            # Verify we got position 1
             question_texts = [q.question for q in questions]
             self.assertIn("Q1-Pos1", question_texts)
-            self.assertIn("Q2-Pos2", question_texts)
             self.assertIn("Q6-Pos1", question_texts)
-            self.assertIn("Q7-Pos2", question_texts)
 
-            # Verify we didn't get position 3, 4, or 5
+            # Verify we didn't get positions 2, 3, 4, or 5
+            self.assertNotIn("Q2-Pos2", question_texts)
+            self.assertNotIn("Q7-Pos2", question_texts)
             self.assertNotIn("Q3-Pos3", question_texts)
             self.assertNotIn("Q4-Pos4", question_texts)
             self.assertNotIn("Q5-Pos5", question_texts)
@@ -106,12 +106,12 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
             self.assertNotIn("Final-Q1", question_texts)
             self.assertNotIn("Final-Q2", question_texts)
 
-    def test_medium_difficulty_returns_positions_3_and_4(self):
-        """Test that 'medium' difficulty returns only positions 3 and 4 from each category."""
+    def test_medium_difficulty_returns_positions_2_and_3(self):
+        """Test that 'medium' difficulty returns only positions 2 and 3 from each category."""
         with patch("builtins.open", mock_open(read_data=self.mock_data)):
             questions = read_jeopardy_questions("dummy.tsv", difficulty="medium")
 
-            # Should get positions 3-4 from 8 categories = 16 questions
+            # Should get positions 2-3 from 8 categories = 16 questions
             self.assertEqual(len(questions), 16)
 
             # All questions should have normalized clue_value of 200
@@ -122,28 +122,28 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
                     f"Medium question should have clue_value=200, got {q.clue_value} for {q.question}",
                 )
 
-            # Verify we got positions 3 and 4
+            # Verify we got positions 2 and 3
             question_texts = [q.question for q in questions]
+            self.assertIn("Q2-Pos2", question_texts)
             self.assertIn("Q3-Pos3", question_texts)
-            self.assertIn("Q4-Pos4", question_texts)
+            self.assertIn("Q7-Pos2", question_texts)
             self.assertIn("Q8-Pos3", question_texts)
-            self.assertIn("Q9-Pos4", question_texts)
 
-            # Verify we didn't get positions 1, 2, or 5
+            # Verify we didn't get positions 1, 4, or 5
             self.assertNotIn("Q1-Pos1", question_texts)
-            self.assertNotIn("Q2-Pos2", question_texts)
+            self.assertNotIn("Q4-Pos4", question_texts)
             self.assertNotIn("Q5-Pos5", question_texts)
 
             # Verify we didn't get Final Jeopardy
             self.assertNotIn("Final-Q1", question_texts)
 
-    def test_hard_difficulty_returns_position_5_and_final_jeopardy(self):
-        """Test that 'hard' difficulty returns position 5 and all Final Jeopardy questions."""
+    def test_hard_difficulty_returns_positions_4_5_and_final_jeopardy(self):
+        """Test that 'hard' difficulty returns positions 4-5 and all Final Jeopardy questions."""
         with patch("builtins.open", mock_open(read_data=self.mock_data)):
             questions = read_jeopardy_questions("dummy.tsv", difficulty="hard")
 
-            # Should get position 5 from 8 categories (8) + 2 Final Jeopardy = 10 questions
-            self.assertEqual(len(questions), 10)
+            # Should get positions 4-5 from 8 categories (16) + 2 Final Jeopardy = 18 questions
+            self.assertEqual(len(questions), 18)
 
             # All questions should have normalized clue_value of 300
             for q in questions:
@@ -153,9 +153,11 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
                     f"Hard question should have clue_value=300, got {q.clue_value} for {q.question}",
                 )
 
-            # Verify we got position 5 questions
+            # Verify we got position 4 and 5 questions
             question_texts = [q.question for q in questions]
+            self.assertIn("Q4-Pos4", question_texts)
             self.assertIn("Q5-Pos5", question_texts)
+            self.assertIn("Q9-Pos4", question_texts)
             self.assertIn("Q10-Pos5", question_texts)
             self.assertIn("Q15-Pos5", question_texts)
             self.assertIn("Q20-Pos5", question_texts)
@@ -164,33 +166,32 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
             self.assertIn("Final-Q1", question_texts)
             self.assertIn("Final-Q2", question_texts)
 
-            # Verify we didn't get positions 1-4
+            # Verify we didn't get positions 1-3
             self.assertNotIn("Q1-Pos1", question_texts)
             self.assertNotIn("Q2-Pos2", question_texts)
             self.assertNotIn("Q3-Pos3", question_texts)
-            self.assertNotIn("Q4-Pos4", question_texts)
 
     def test_difficulty_works_with_both_point_scales(self):
         """Test that difficulty filtering works regardless of old or new point scales."""
         with patch("builtins.open", mock_open(read_data=self.mock_data)):
             easy_questions = read_jeopardy_questions("dummy.tsv", difficulty="easy")
+            medium_questions = read_jeopardy_questions("dummy.tsv", difficulty="medium")
             hard_questions = read_jeopardy_questions("dummy.tsv", difficulty="hard")
 
             easy_texts = [q.question for q in easy_questions]
+            medium_texts = [q.question for q in medium_questions]
             hard_texts = [q.question for q in hard_questions]
 
-            # Old scale (100-500): positions 1-2 should be in easy
+            # Old scale (100-500): position 1 in easy, 2-3 in medium, 4-5 in hard
             self.assertIn("Q1-Pos1", easy_texts)  # HISTORY, 100pt
-            self.assertIn("Q2-Pos2", easy_texts)  # HISTORY, 200pt
-
-            # New scale (200-1000): positions 1-2 should be in easy
-            self.assertIn("Q21-Pos1", easy_texts)  # ARTS, 200pt
-            self.assertIn("Q22-Pos2", easy_texts)  # ARTS, 400pt
-
-            # Old scale: position 5 should be in hard
+            self.assertIn("Q2-Pos2", medium_texts)  # HISTORY, 200pt
+            self.assertIn("Q4-Pos4", hard_texts)  # HISTORY, 400pt
             self.assertIn("Q5-Pos5", hard_texts)  # HISTORY, 500pt
 
-            # New scale: position 5 should be in hard
+            # New scale (200-1000): position 1 in easy, 2-3 in medium, 4-5 in hard
+            self.assertIn("Q21-Pos1", easy_texts)  # ARTS, 200pt
+            self.assertIn("Q22-Pos2", medium_texts)  # ARTS, 400pt
+            self.assertIn("Q24-Pos4", hard_texts)  # ARTS, 800pt
             self.assertIn("Q25-Pos5", hard_texts)  # ARTS, 1000pt
 
     def test_metadata_includes_position_and_original_clue_value(self):
@@ -249,14 +250,12 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
         with patch("builtins.open", mock_open(read_data=mock_data_same_category)):
             easy_questions = read_jeopardy_questions("dummy.tsv", difficulty="easy")
 
-            # Should get positions 1-2 from both episodes = 4 questions
-            self.assertEqual(len(easy_questions), 4)
+            # Should get position 1 from both episodes = 2 questions
+            self.assertEqual(len(easy_questions), 2)
 
             question_texts = [q.question for q in easy_questions]
             self.assertIn("Episode1-Q1", question_texts)
-            self.assertIn("Episode1-Q2", question_texts)
             self.assertIn("Episode2-Q1", question_texts)
-            self.assertIn("Episode2-Q2", question_texts)
 
     def test_same_category_different_rounds_treated_separately(self):
         """Test that same category in different rounds are treated as separate groups."""
@@ -279,22 +278,20 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
         ):
             easy_questions = read_jeopardy_questions("dummy.tsv", difficulty="easy")
 
-            # Should get positions 1-2 from both rounds = 4 questions
-            self.assertEqual(len(easy_questions), 4)
+            # Should get position 1 from both rounds = 2 questions
+            self.assertEqual(len(easy_questions), 2)
 
             question_texts = [q.question for q in easy_questions]
             self.assertIn("Round1-Q1", question_texts)
-            self.assertIn("Round1-Q2", question_texts)
             self.assertIn("Round2-Q1", question_texts)
-            self.assertIn("Round2-Q2", question_texts)
 
     def test_invalid_difficulty_defaults_to_easy(self):
         """Test that invalid difficulty parameter defaults to 'easy' with warning."""
         with patch("builtins.open", mock_open(read_data=self.mock_data)):
             questions = read_jeopardy_questions("dummy.tsv", difficulty="invalid")
 
-            # Should default to easy (16 questions)
-            self.assertEqual(len(questions), 16)
+            # Should default to easy (8 questions)
+            self.assertEqual(len(questions), 8)
 
             # Should all have easy difficulty points
             for q in questions:
@@ -308,9 +305,9 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
             questions_lower = read_jeopardy_questions("dummy.tsv", difficulty="easy")
 
             # All should return the same number of questions
-            self.assertEqual(len(questions_upper), 16)
-            self.assertEqual(len(questions_mixed), 16)
-            self.assertEqual(len(questions_lower), 16)
+            self.assertEqual(len(questions_upper), 8)
+            self.assertEqual(len(questions_mixed), 8)
+            self.assertEqual(len(questions_lower), 8)
 
     def test_category_with_fewer_than_5_questions(self):
         """Test handling of categories with fewer than 5 questions."""
@@ -326,13 +323,13 @@ class TestJeopardyDifficultyFiltering(unittest.TestCase):
             medium_questions = read_jeopardy_questions("dummy.tsv", difficulty="medium")
             hard_questions = read_jeopardy_questions("dummy.tsv", difficulty="hard")
 
-            # Easy should get positions 1-2 (2 questions)
-            self.assertEqual(len(easy_questions), 2)
+            # Easy should get position 1 (1 question)
+            self.assertEqual(len(easy_questions), 1)
 
-            # Medium should get position 3 (1 question - since we only have 3 total)
-            self.assertEqual(len(medium_questions), 1)
+            # Medium should get positions 2-3 (2 questions)
+            self.assertEqual(len(medium_questions), 2)
 
-            # Hard should get position 5, but we don't have it (0 questions)
+            # Hard should get positions 4-5, but we only have 3 total (0 questions)
             self.assertEqual(len(hard_questions), 0)
 
     def test_file_not_found_returns_empty_list(self):

@@ -36,25 +36,25 @@ class TestTsv(unittest.TestCase):
         )
 
         with patch("builtins.open", mock_open(read_data=mock_data)):
-            # Test easy difficulty (positions 1-2)
+            # Test easy difficulty (position 1)
             easy_questions = read_jeopardy_questions(
                 "dummy_path.tsv", difficulty="easy"
             )
-            self.assertEqual(len(easy_questions), 4)  # 2 categories × 2 positions
+            self.assertEqual(len(easy_questions), 2)  # 2 categories × 1 position
             self.assertTrue(all(q.clue_value == 200 for q in easy_questions))
 
-            # Test medium difficulty (positions 3-4)
+            # Test medium difficulty (positions 2-3)
             medium_questions = read_jeopardy_questions(
                 "dummy_path.tsv", difficulty="medium"
             )
             self.assertEqual(len(medium_questions), 4)  # 2 categories × 2 positions
             self.assertTrue(all(q.clue_value == 200 for q in medium_questions))
 
-            # Test hard difficulty (position 5)
+            # Test hard difficulty (positions 4-5)
             hard_questions = read_jeopardy_questions(
                 "dummy_path.tsv", difficulty="hard"
             )
-            self.assertEqual(len(hard_questions), 2)  # 2 categories × 1 position
+            self.assertEqual(len(hard_questions), 4)  # 2 categories × 2 positions
             self.assertTrue(all(q.clue_value == 300 for q in hard_questions))
 
     def test_read_jeopardy_questions_file_not_found(self):
