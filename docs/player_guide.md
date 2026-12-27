@@ -14,7 +14,7 @@ Click the buttons on each day's question post:
 
 - **8:00 AM PT** — New question posted
 - **7:00 PM PT** — Hint dropped
-- **8:00 PM PT** — Answer revealed, scores & Mystery Boxes awarded
+- **8:00 PM PT** — Answer revealed, scores & Mystery Boxes awarded (click **📖 Source** when shown to view the Wikipedia excerpt privately)
 
 *(If nobody has solved by 12:00 PM PT, the question auto-skips to a new one.)*
 

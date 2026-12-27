@@ -35,28 +35,28 @@ reader = "simple"
 # category: Category name to assign to questions (for simple reader)
 category = "Are You Smarter Than a Fifth Grader"
 
-# Jeopardy questions - Easy difficulty (positions 1-2 of 5 in each category)
+# Jeopardy questions - Easy difficulty (position 1 of 5 in each category)
 [[source]]
 name = "jeopardy_easy"
 type = "file"
 dataset = "jeopardy"
 weight = 100.0
 reader = "jeopardy"
-# difficulty: "easy" = positions 1-2, "medium" = positions 3-4, "hard" = position 5 + Final Jeopardy
+# difficulty: "easy" = position 1, "medium" = positions 2-3, "hard" = positions 4-5 + Final Jeopardy
 difficulty = "easy"
 points = 200
 
-# Jeopardy questions - Medium difficulty (positions 3-4 of 5 in each category)
+# Jeopardy questions - Medium difficulty (positions 2-3 of 5 in each category)
 [[source]]
 name = "jeopardy_medium"
 type = "file"
 dataset = "jeopardy"
-weight = 80.0
+weight = 50.0
 reader = "jeopardy"
 difficulty = "medium"
 points = 200
 
-# Jeopardy questions - Hard difficulty (position 5 of 5 + Final Jeopardy)
+# Jeopardy questions - Hard difficulty (positions 4-5 of 5 + Final Jeopardy)
 [[source]]
 name = "jeopardy_hard"
 type = "file"
@@ -126,24 +126,23 @@ difficulty = "Hard"
 points = 300
 
 # --- Succotash (On-Demand Trivia) ---
-# Calibrating — keep weight = 0.0 until ready to serve live.
-# difficulty = "easy" targets tiers 1 (100 pts) & 2 (200 pts).
-[[source]]
-name = "succotash_easy"
-type = "succotash"
-mode = "bank"
-difficulty = "easy"
-weight = 0.0
-on_shortfall = "enqueue"
-proactive_topup = true
+# General verified bank (unsteered pre-generated pool — disabled for now)
+# [[source]]
+# name = "succotash_easy"
+# type = "succotash"
+# mode = "bank"
+# difficulty = "easy"
+# weight = 0.0
+# on_shortfall = "enqueue"
+# proactive_topup = true
 
-# Rolling current-events news trivia (calibrating — keep weight = 0.0 until ready)
+# Rolling current-events news trivia (difficulty "easy": tier 1 = 100 pts, tier 2 = 200 pts)
 [[source]]
 name = "succotash_news"
 type = "succotash"
 mode = "news"
 difficulty = "easy"
-weight = 0.0
+weight = 50.0
 category_prefix = "In the News"
 news_lookback_days = 7
 news_topic_template = "{month} {year} current events"
