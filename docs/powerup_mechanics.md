@@ -165,7 +165,7 @@ Players with an `item_grant:<item>` row for the question are skipped entirely, s
 
 ### Drop weights
 
-Rank fraction `r = (rank - 1) / (players - 1)` from standings scores (season scores when seasons are enabled; ties share the better rank). `0.0` is 1st, `1.0` is last.
+Rank fraction `r = (rank - 1) / (players - 1)` from standings scores (active-season players from `season_scores` plus today's participants when seasons are enabled, excluding dormant accounts with no season activity, or all-time scores when seasons are disabled; ties share the better rank). `0.0` is 1st, `1.0` is last.
 
 | Item | Front (`r <= 0.25`) | Mid (`0.25 < r < 0.70`) | Back (`r >= 0.70`) |
 |---|---|---|---|

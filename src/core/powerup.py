@@ -961,6 +961,31 @@ class PowerUpManager(BaseManager):
             str(pid) for pid, bank in banks.items() if bank and str(pid) not in active
         }
 
+    def _mystery_box_standings_scores(
+        self,
+        all_players: dict,
+        include_ids: set[str] | None = None,
+    ) -> dict[str, int]:
+        """Return standings scores for Mystery Box tier ranking.
+
+        When seasons are enabled with an active season, only players active in
+        the current season (rows in ``season_scores``) plus ``include_ids``
+        (today's participants or explicit admin roll targets) are ranked, so
+        dormant accounts with no season activity don't inflate the denominator
+        and push active trailing players out of the Back tier.
+        """
+        if self.config.is_seasons_enabled():
+            season = self.data_manager.get_current_season()
+            if season:
+                season_scores = self.data_manager.get_season_scores(
+                    season.season_id, limit=10000
+                )
+                score_map = {str(s.player_id): s.points for s in season_scores}
+                for pid in include_ids or ():
+                    score_map.setdefault(str(pid), 0)
+                return score_map
+        return {str(pid): p.score for pid, p in all_players.items()}
+
     def settle_mystery_boxes(
         self,
         streak_resets,
@@ -970,7 +995,9 @@ class PowerUpManager(BaseManager):
         """Persist the 8:00 PM 3-step Mystery Box settlement inside the caller's tx."""
         all_players = self.player_manager.get_all_players()
         banks = self.data_manager.get_all_item_banks()
-        scores = self._standings_scores(all_players)
+        scores = self._mystery_box_standings_scores(
+            all_players, include_ids=self._today_participant_ids()
+        )
         already_granted = self.data_manager.get_item_grant_user_ids(daily_question_id)
         inactive_ids = self._inactive_bank_holder_ids(banks)
 
@@ -1131,7 +1158,7 @@ class PowerUpManager(BaseManager):
         banks = resolved["banks"]
         inactive_ids = resolved["inactive_ids"]
         already_granted = resolved["already_granted"]
-        scores = self._standings_scores(all_players)
+        scores = self._mystery_box_standings_scores(all_players, include_ids=target_ids)
         synthetic_state = {pid: DailyPlayerState(guesses_count=1) for pid in target_ids}
 
         settlement = self.reducer.settle_mystery_boxes(

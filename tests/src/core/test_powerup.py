@@ -509,6 +509,83 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertEqual(pm.get_player_bank("p3"), ["heist"])
         self.assertEqual(pm.get_player_bank("p1"), ["freebie"])
 
+    def test_settle_mystery_boxes_excludes_dormant_players_from_season_rank_tiers(self):
+        cfg = make_config(
+            seasons_enabled=True,
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_mid="0,100,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        # 6 dormant players with high lifetime scores from before the season started
+        # (no season_scores rows). If included in the rank denominator, p4 would be
+        # 4th/10 (r=0.333, MID) instead of 4th/4 (r=1.0, BACK).
+        for idx in range(6):
+            dpid = f"dormant_{idx}"
+            self.stack.player_manager.get_or_create_player(dpid, f"Dormant{idx}")
+            self.stack.player_manager.update_score(dpid, 9999)
+
+        today = self.stack.data_manager.get_today()
+        season_id = self.stack.data_manager.create_season(
+            "Test Season",
+            today.isoformat(),
+            today.isoformat(),
+        )
+        # 4 active season players: p1 (400), p2 (300), p3 (200), p4 (100).
+        self.stack.player_manager.get_or_create_player("p4", "Dave")
+        for pid, pts in (("p1", 400), ("p2", 300), ("p3", 200), ("p4", 100)):
+            self.stack.data_manager.initialize_player_season_score(pid, season_id)
+            self.stack.data_manager.update_season_score(pid, season_id, points=pts)
+
+        # Heist targeting must still pick p1 (400 season pts), not a dormant player.
+        self.assertEqual(pm.resolve_heist_target("p4"), ("p1", "Alice"))
+
+        # p1 and p4 participate today; p4 must land in BACK and roll Heist.
+        pm.daily_state["p1"] = DailyPlayerState(is_correct=True, guesses_count=1)
+        pm.daily_state["p4"] = DailyPlayerState(is_correct=True, guesses_count=1)
+
+        settlement = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(settlement.granted_items["p1"], "freebie")
+        self.assertEqual(settlement.granted_items["p4"], "heist")
+
+    def test_settle_mystery_boxes_includes_first_time_participant_without_season_row(
+        self,
+    ):
+        cfg = make_config(
+            seasons_enabled=True,
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_mid="0,100,0,0,0,0,0",
+            item_weights_back="0,0,0,0,100,0,0",
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        today = self.stack.data_manager.get_today()
+        season_id = self.stack.data_manager.create_season(
+            "Test Season",
+            today.isoformat(),
+            today.isoformat(),
+        )
+        self.stack.data_manager.initialize_player_season_score("p1", season_id)
+        self.stack.data_manager.update_season_score("p1", season_id, points=400)
+        # p2 participated today (e.g. wrong guess) with no season_scores row yet.
+        pm.daily_state["p1"] = DailyPlayerState(is_correct=True, guesses_count=1)
+        pm.daily_state["p2"] = DailyPlayerState(guesses_count=1)
+
+        settlement = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(settlement.granted_items["p1"], "freebie")
+        self.assertEqual(settlement.granted_items["p2"], "boost")
+
 
 if __name__ == "__main__":
     unittest.main()
