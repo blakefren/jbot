@@ -76,6 +76,7 @@ def make_config(
         "JBOT_EMOJI_PICKPOCKET": "🎲",
         "JBOT_EMOJI_STEAL": "🥷",
         "JBOT_EMOJI_HEIST": "👑",
+        "JBOT_EMOJI_ROBBED": "💸",
         "JBOT_EMOJI_WHIFF": "💨",
         "JBOT_EMOJI_BOOST": "🚀",
         "JBOT_EMOJI_SUPERBOOST": "🌟",

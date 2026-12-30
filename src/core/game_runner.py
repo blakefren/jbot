@@ -718,6 +718,7 @@ class GameRunner:
             emoji_shield = self.config.get("JBOT_EMOJI_SHIELD", "🛡️")
             emoji_shield_payout = self.config.get("JBOT_EMOJI_SHIELD_PAYOUT", "💰")
             emoji_whiff = self.config.get("JBOT_EMOJI_WHIFF", "💨")
+            emoji_robbed = self.config.get("JBOT_EMOJI_ROBBED", "💸")
             emoji_boost = self.config.get("JBOT_EMOJI_BOOST", "🚀")
             emoji_superboost = self.config.get("JBOT_EMOJI_SUPERBOOST", "🌟")
             attack_emojis = {
@@ -732,6 +733,80 @@ class GameRunner:
             shield_payout_users = {
                 p["user_id"] for p in powerups if p["powerup_type"] == "shield_bonus"
             }
+
+            # Replay correct guesses and power-ups in canonical order to detect
+            # attacks deflected by Shield (tier 1) or Superboost (tier 2), matching
+            # GameReducer._resolve_attack and attack_already_landed semantics.
+            deflected_attack_ids: set = set()
+            if show_daily_bonuses and players_answered_correctly_today:
+
+                def _is_deflected(attack_type: str, tier: int) -> bool:
+                    return (attack_type in {"pickpocket", "steal"} and tier >= 1) or (
+                        attack_type == "heist" and tier >= 2
+                    )
+
+                timeline = [
+                    (
+                        (
+                            g.get("event_sequence") is not None,
+                            (
+                                g.get("event_sequence")
+                                if g.get("event_sequence") is not None
+                                else g.get("guessed_at") or ""
+                            ),
+                            0,
+                            g.get("id") or 0,
+                        ),
+                        "guess",
+                        g,
+                    )
+                    for g in daily_correct_guesses
+                ] + [
+                    (
+                        (
+                            p.get("event_sequence") is not None,
+                            (
+                                p.get("event_sequence")
+                                if p.get("event_sequence") is not None
+                                else p.get("used_at") or ""
+                            ),
+                            1,
+                            p.get("id") or 0,
+                        ),
+                        "powerup",
+                        p,
+                    )
+                    for p in powerups
+                ]
+                timeline.sort(key=lambda item: item[0])
+
+                solved: set[str] = set()
+                shield_tier: dict[str, int] = defaultdict(int)
+                incoming_attack: dict[str, tuple[int | None, str]] = {}
+                for _, kind, payload in timeline:
+                    if kind == "guess":
+                        pid = payload["player_id"]
+                        solved.add(pid)
+                        if pid in incoming_attack:
+                            attack_row_id, attack_type = incoming_attack[pid]
+                            if _is_deflected(attack_type, shield_tier[pid]):
+                                deflected_attack_ids.add(attack_row_id)
+                    else:
+                        pt = payload["powerup_type"]
+                        uid = payload["user_id"]
+                        tid = payload["target_user_id"]
+                        if pt == "shield":
+                            if shield_tier[uid] < 1:
+                                shield_tier[uid] = 1
+                        elif pt == "superboost":
+                            if not (uid in solved and uid in incoming_attack):
+                                shield_tier[uid] = 2
+                        elif pt in attack_emojis and tid:
+                            attack_row_id = payload.get("id")
+                            incoming_attack[tid] = (attack_row_id, pt)
+                            if tid in solved and _is_deflected(pt, shield_tier[tid]):
+                                deflected_attack_ids.add(attack_row_id)
+
             for p in powerups:
                 p_type = p["powerup_type"]
                 user_id = p["user_id"]
@@ -740,15 +815,19 @@ class GameRunner:
                 if p_type in attack_emojis:
                     attack_emoji = attack_emojis[p_type]
                     if show_daily_bonuses:
-                        if target_id and target_id in players_answered_correctly_today:
+                        if (
+                            target_id
+                            and target_id in players_answered_correctly_today
+                            and p.get("id") not in deflected_attack_ids
+                        ):
                             result[user_id].append(attack_emoji)
-                            result[target_id].append(attack_emoji)
+                            result[target_id].append(emoji_robbed)
                         else:
                             result[user_id].append(emoji_whiff)
                     else:
                         result[user_id].append(attack_emoji)
                         if target_id:
-                            result[target_id].append(attack_emoji)
+                            result[target_id].append(emoji_robbed)
                 elif p_type == "rest":
                     result[user_id].append(emoji_rest)
                 elif p_type == "freebie":

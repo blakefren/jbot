@@ -20,6 +20,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
             "JBOT_EMOJI_PICKPOCKET": "🎲",
             "JBOT_EMOJI_STEAL": "🥷",
             "JBOT_EMOJI_HEIST": "👑",
+            "JBOT_EMOJI_ROBBED": "💸",
             "JBOT_EMOJI_WHIFF": "💨",
             "JBOT_EMOJI_BOOST": "🚀",
             "JBOT_EMOJI_SUPERBOOST": "🌟",
@@ -85,12 +86,18 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
 
         leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
 
-        self.assertIn("🥷", self._player_line(leaderboard, "Player1"))
-        self.assertIn("🥷", self._player_line(leaderboard, "Player2"))
-        self.assertIn("👑", self._player_line(leaderboard, "Player2"))
-        self.assertIn("👑", self._player_line(leaderboard, "Player3"))
-        self.assertIn("🎲", self._player_line(leaderboard, "Player3"))
-        self.assertIn("🎲", self._player_line(leaderboard, "Player1"))
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        p3_line = self._player_line(leaderboard, "Player3")
+        self.assertIn("🥷", p1_line)
+        self.assertNotIn("🥷", p2_line)
+        self.assertIn("💸", p2_line)
+        self.assertIn("👑", p2_line)
+        self.assertNotIn("👑", p3_line)
+        self.assertIn("💸", p3_line)
+        self.assertIn("🎲", p3_line)
+        self.assertNotIn("🎲", p1_line)
+        self.assertIn("💸", p1_line)
 
     def test_leaderboard_attack_whiff_badge_when_target_misses(self):
         self._powerup("steal", "p1", "p2")
@@ -104,6 +111,7 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.assertIn("💨", p1_line)
         self.assertNotIn("🥷", p1_line)
         self.assertNotIn("🥷", p2_line)
+        self.assertNotIn("💸", p2_line)
         self.assertNotIn("💨", p2_line)
 
     def test_leaderboard_attack_whiff_badge_when_target_rests(self):
@@ -117,6 +125,77 @@ class TestGameRunnerPowerupBadges(unittest.TestCase):
         self.assertNotIn("👑", self._player_line(leaderboard, "Player1"))
         self.assertIn("😴", self._player_line(leaderboard, "Player2"))
         self.assertNotIn("👑", self._player_line(leaderboard, "Player2"))
+        self.assertNotIn("💸", self._player_line(leaderboard, "Player2"))
+
+    def test_leaderboard_shield_deflects_pickpocket_and_steal(self):
+        self._powerup("shield", "p2")
+        self._powerup("steal", "p1", "p2")
+        self._guess("p1")
+        self._guess("p2")
+        self._powerup("shield", "p3")
+        self._guess("p3")
+        self._powerup("pickpocket", "p2", "p3")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        p3_line = self._player_line(leaderboard, "Player3")
+        self.assertIn("💨", p1_line)
+        self.assertNotIn("🥷", p1_line)
+        self.assertIn("🛡️", p2_line)
+        self.assertIn("💨", p2_line)
+        self.assertNotIn("🎲", p2_line)
+        self.assertNotIn("💸", p2_line)
+        self.assertIn("🛡️", p3_line)
+        self.assertNotIn("💸", p3_line)
+
+    def test_leaderboard_heist_pierces_shield(self):
+        self._powerup("shield", "p2")
+        self._powerup("heist", "p1", "p2")
+        self._guess("p1")
+        self._guess("p2")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        self.assertIn("👑", p1_line)
+        self.assertNotIn("💨", p1_line)
+        self.assertIn("🛡️", p2_line)
+        self.assertIn("💸", p2_line)
+        self.assertNotIn("👑", p2_line)
+
+    def test_leaderboard_superboost_deflects_heist(self):
+        self._powerup("superboost", "p2")
+        self._powerup("heist", "p1", "p2")
+        self._guess("p1")
+        self._guess("p2")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        self.assertIn("💨", p1_line)
+        self.assertNotIn("👑", p1_line)
+        self.assertIn("🌟", p2_line)
+        self.assertNotIn("💸", p2_line)
+        self.assertNotIn("👑", p2_line)
+
+    def test_leaderboard_superboost_after_landed_attack_does_not_deflect(self):
+        self._guess("p2")
+        self._powerup("steal", "p1", "p2")
+        self._powerup("superboost", "p2")
+
+        leaderboard = self.runner.get_scores_leaderboard(show_daily_bonuses=True)
+
+        p1_line = self._player_line(leaderboard, "Player1")
+        p2_line = self._player_line(leaderboard, "Player2")
+        self.assertIn("🥷", p1_line)
+        self.assertNotIn("💨", p1_line)
+        self.assertIn("💸", p2_line)
+        self.assertIn("🌟", p2_line)
+        self.assertNotIn("🥷", p2_line)
 
     def test_leaderboard_rest_and_self_buff_badges(self):
         self._powerup("rest", "p1")
