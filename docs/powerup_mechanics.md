@@ -350,7 +350,8 @@ Admins can grant Mystery Boxes out of band using `/admin roll_powerups` or the *
 | `JBOT_EMOJI_ITEM_BOX` | `❓` | Power-ups button and HUD icon |
 | `JBOT_EMOJI_FREEBIE`, `_SHIELD`, `_PICKPOCKET`, `_STEAL`, `_HEIST`, `_BOOST`, `_SUPERBOOST` | `🪙 🛡️ 🎲 🥷 👑 🚀 🌟` | Item emojis (messages, HUD, badges) |
 | `JBOT_EMOJI_SHIELD_PAYOUT` | `💰` | Evening badge replacing `🛡️` when the unattacked payout is collected |
-| `JBOT_EMOJI_WHIFF` | `💨` | Evening badge on an attacker whose target didn't solve, and the rest whiff message |
+| `JBOT_EMOJI_ROBBED` | `💸` | Evening badge on a target hit by a landed Pickpocket, Steal, or Heist |
+| `JBOT_EMOJI_WHIFF` | `💨` | Evening badge on an attacker whose target didn't solve or deflected with Shield/Superboost, and the rest whiff message |
 
 ---
 
