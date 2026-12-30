@@ -739,6 +739,7 @@ class GameRunner:
             # GameReducer._resolve_attack and attack_already_landed semantics.
             deflected_attack_ids: set = set()
             if show_daily_bonuses and players_answered_correctly_today:
+
                 def _is_deflected(attack_type: str, tier: int) -> bool:
                     return (attack_type in {"pickpocket", "steal"} and tier >= 1) or (
                         attack_type == "heist" and tier >= 2
