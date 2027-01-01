@@ -115,6 +115,8 @@ class Database:
                 with self.conn:
                     yield self.conn
 
+    # NOTE: On the next schema change, adopt Alembic on SQLite
+    # (render_as_batch=True) instead of adding new _ensure_* startup hooks here.
     def _ensure_event_sequence_columns(self):
         for table in ("guesses", "powerup_usage"):
             columns = {

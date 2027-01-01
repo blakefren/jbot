@@ -1,4 +1,8 @@
 -- database/schema.sql
+--
+-- NOTE: On the next schema change, adopt Alembic on SQLite
+-- (render_as_batch=True) instead of adding manual startup ALTER hooks in
+-- db/database.py or using db/update_schema.py. Keep SQLite + Litestream.
 
 -- This table stores all the trivia questions available to the bot.
 CREATE TABLE IF NOT EXISTS questions (

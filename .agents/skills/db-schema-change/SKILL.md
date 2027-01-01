@@ -8,6 +8,13 @@ description: >-
 
 # Database schema and data changes
 
+> **Note for the next schema change:** Do **not** add another `_ensure_*`
+> startup hook in `db/database.py` or rely on `db/update_schema.py`. Before
+> applying the next schema migration, set up **Alembic on SQLite** (with
+> `render_as_batch=True` for `ALTER TABLE` support), baseline the existing
+> schema, and replace the manual migration flow below. Keep SQLite +
+> Litestream.
+
 ## 1. Start from fresh data
 
 Ask the user: "Have you run `python db/restore_db.py` recently to get a fresh
