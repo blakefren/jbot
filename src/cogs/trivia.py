@@ -1,4 +1,5 @@
 from discord.ext import commands
+from src.cogs.quick_actions import build_post_guess_powerup_view
 from src.core.guess_display import process_guess
 
 
@@ -19,7 +20,12 @@ class Trivia(commands.Cog):
             guess,
             ctx.author.mention,
         )
-        await ctx.interaction.followup.send(outcome.private_message)
+        followup_kwargs: dict = {}
+        if outcome.has_powerups:
+            view = build_post_guess_powerup_view(self.bot, ctx.author.id)
+            if view is not None:
+                followup_kwargs["view"] = view
+        await ctx.interaction.followup.send(outcome.private_message, **followup_kwargs)
         if outcome.public_message:
             await ctx.channel.send(outcome.public_message)
 

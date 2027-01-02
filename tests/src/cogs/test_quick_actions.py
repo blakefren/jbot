@@ -11,6 +11,7 @@ from src.cogs.quick_actions import (
     EveningActionView,
     GameActionView,
     ItemConfirmView,
+    PostGuessPowerUpView,
     PowerUpHubView,
     RefundModal,
     RefundSelectView,
@@ -235,6 +236,32 @@ class TestGameActionView(QuickActionTestCase):
             await modal.on_submit(interaction)
 
         self.assertIn("error occurred", interaction.followup.send.call_args.args[0])
+
+    async def test_answer_modal_attaches_bank_notice_and_shortcut_button(self):
+        self.player_manager.set_item_bank("123", ["steal", "superboost"])
+        interaction = make_interaction(123, "Player")
+        modal = AnswerModal(self.bot, "Question", 123)
+        modal.answer_input._value = "nope"
+
+        await modal.on_submit(interaction)
+
+        msg = interaction.followup.send.call_args.args[0]
+        view = interaction.followup.send.call_args.kwargs["view"]
+        self.assertIn("Power-ups (2/2):", msg)
+        self.assertIn("🥷 **Steal**", msg)
+        self.assertIn("🌟 **Superboost**", msg)
+        self.assertIn("rotates out tonight", msg)
+        self.assertIsInstance(view, PostGuessPowerUpView)
+        btn = find_child(view, "guess:powerups")
+        self.assertEqual(btn.label, "❓ Power-ups (2/2)")
+
+        # Clicking the shortcut button opens the full ephemeral PowerUpHubView.
+        open_interaction = make_interaction(123, "Player")
+        await btn.callback(open_interaction)
+        hub_msg = open_interaction.response.send_message.call_args.args[0]
+        hub_view = open_interaction.response.send_message.call_args.kwargs["view"]
+        self.assertIn("▶ **Active:** 🥷 Steal", hub_msg)
+        self.assertIsInstance(hub_view, PowerUpHubView)
 
     async def test_rest_button_shows_confirmation(self):
         """Test rest button shows confirmation view."""

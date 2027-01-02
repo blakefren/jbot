@@ -164,6 +164,42 @@ class TestTriviaCog(unittest.IsolatedAsyncioTestCase):
         self.assertIn("current guess", message)
         self.assertNotIn("old guess", message.lower())
 
+    async def test_answer_command_includes_powerup_notice_and_button_when_bank_nonempty(
+        self,
+    ):
+        from src.cogs.quick_actions import PostGuessPowerUpView
+
+        self.player_manager.get_or_create_player("123", "Test User")
+        self.player_manager.set_item_bank("123", ["boost"])
+        ctx = self._ctx()
+
+        await self._answer(ctx, "4")
+
+        msg = ctx.interaction.followup.send.call_args.args[0]
+        view = ctx.interaction.followup.send.call_args.kwargs["view"]
+        self.assertIn("Power-ups (1/2):", msg)
+        self.assertIn("🚀 **Boost**", msg)
+        self.assertNotIn("rotates out tonight", msg)
+        self.assertIsInstance(view, PostGuessPowerUpView)
+
+        # Long guess history still preserves the power-up bank notice within 2000 chars.
+        self.player_manager.get_or_create_player("125", "Spammer")
+        self.player_manager.set_item_bank("125", ["freebie", "shield"])
+        for i in range(30):
+            self.data_manager.log_player_guess(
+                "125",
+                "Spammer",
+                self.game.daily_question_id,
+                f"guess {i:03d} " + "x" * 100,
+                False,
+            )
+        spam_ctx = self._ctx(125, "Spammer")
+        await self._answer(spam_ctx, "still wrong")
+        spam_msg = spam_ctx.interaction.followup.send.call_args.args[0]
+        self.assertLessEqual(len(spam_msg), 2000)
+        self.assertIn("(truncated)", spam_msg)
+        self.assertIn("Power-ups (2/2):", spam_msg)
+
 
 class TestTriviaSetup(unittest.IsolatedAsyncioTestCase):
     async def test_setup(self):

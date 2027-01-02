@@ -287,12 +287,34 @@ class PowerUpManager(BaseManager):
             )
         return f"Use {name}? {self.item_description(item)}"
 
+    def format_post_guess_bank_notice(self, player_id: str) -> str:
+        """Return a 1-line bank reminder for private guess feedback, or '' if empty."""
+        bank = self.get_player_bank(str(player_id))
+        if not bank:
+            return ""
+        capacity = self.reducer.item_bank_capacity
+        slot_prefixes = ("▶", "⏳")
+        slots = [
+            f"{slot_prefixes[i] if i < len(slot_prefixes) else '•'} "
+            f"{self.item_emoji(item)} **{self.item_label(item)}**"
+            for i, item in enumerate(bank)
+        ]
+        line = (
+            f"{self.emoji_item_box} **Power-ups ({len(bank)}/{capacity}):** "
+            + " · ".join(slots)
+        )
+        if capacity > 0 and len(bank) >= capacity:
+            line += " _(unused Slot 1 rotates out tonight)_"
+        return line
+
     def format_discard_confirmation(self, item: str) -> str:
         """Format the prompt shown before permanently discarding Slot 1."""
         return (
             f"{DISCARD_EMOJI} Discard {self.item_emoji(item)} "
             f"**{self.item_label(item)}** from Slot 1? It's gone for good — "
-            "no points and no replacement until the next Mystery Box."
+            "no points and no replacement until the next Mystery Box.\n"
+            "-# Tip: Using Slot 1 also promotes On Deck immediately so you can "
+            "use both today."
         )
 
     def _get_daily_state(self, player_id: str) -> DailyPlayerState:

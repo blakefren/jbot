@@ -9,6 +9,11 @@ class GuessOutcome:
 
     private_message: str
     public_message: str | None = None
+    has_powerups: bool = False
+
+
+def _discord_text_length(value: str) -> int:
+    return sum(2 if ord(char) > 0xFFFF else 1 for char in value)
 
 
 def process_guess(
@@ -47,27 +52,44 @@ def process_guess(
         else []
     )
     guesses_text = format_guesses(guesses)
+    managers = getattr(game, "managers", None)
+    powerup_manager = managers.get("powerup") if isinstance(managers, dict) else None
+    bank_notice = (
+        powerup_manager.format_post_guess_bank_notice(str(player_id))
+        if powerup_manager is not None
+        else ""
+    )
+    has_powerups = bool(bank_notice)
+    notice_suffix = f"\n\n{bank_notice}" if bank_notice else ""
+    body_limit = max(100, 2000 - _discord_text_length(notice_suffix))
 
     if is_correct:
         bonus_str = ""
         if bonus_messages:
             bonus_str = "\n" + "\n".join(bonus_messages)
-        private_message = truncate_discord_text(
-            f"Correct! Nicely done.\n"
-            f"**Answer:** {game.daily_q.answer}\n\n"
-            f"Guesses:\n{guesses_text}",
-            2000,
+        private_message = (
+            truncate_discord_text(
+                f"Correct! Nicely done.\n"
+                f"**Answer:** {game.daily_q.answer}\n\n"
+                f"Guesses:\n{guesses_text}",
+                body_limit,
+            )
+            + notice_suffix
         )
         public_message = (
             f"{mention} solved it in {num_guesses}! "
             f"(+**{points_earned}** pts){bonus_str}"
         )
-        return GuessOutcome(private_message, public_message)
+        return GuessOutcome(private_message, public_message, has_powerups=has_powerups)
 
-    private_message = truncate_discord_text(
-        f"Sorry, that was incorrect.\n\nGuesses:\n{guesses_text}", 2000
+    private_message = (
+        truncate_discord_text(
+            f"Sorry, that was incorrect.\n\nGuesses:\n{guesses_text}",
+            body_limit,
+        )
+        + notice_suffix
     )
-    return GuessOutcome(private_message)
+    return GuessOutcome(private_message, has_powerups=has_powerups)
 
 
 def format_guesses(guesses: list[dict]) -> str:
@@ -176,15 +198,11 @@ def format_answer_correction_applied(
 
 def truncate_discord_text(text: str, limit: int) -> str:
     """Keep text within Discord's limit, indicating when content is omitted."""
-
-    def length(value: str) -> int:
-        return sum(2 if ord(char) > 0xFFFF else 1 for char in value)
-
-    if length(text) <= limit:
+    if _discord_text_length(text) <= limit:
         return text
 
     suffix = "\n... (truncated)"
-    remaining = limit - length(suffix)
+    remaining = limit - _discord_text_length(suffix)
     result = []
     for char in text:
         size = 2 if ord(char) > 0xFFFF else 1

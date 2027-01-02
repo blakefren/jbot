@@ -280,7 +280,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 | Retroactive attack | Public immediately (landed, deflected, pierced, or nothing to steal) |
 | Rest | Public rest message (with any whiff line) + private answer reveal |
 
-The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. Public outcomes from the menu are posted as new channel messages (not replies); `/power use` posts public outcomes as a public reply.
+The ❓ Power-ups HUD, confirmations, and Steal dropdown are ephemeral. When a player submits a guess while holding one or more Mystery Box items, their ephemeral guess reply also includes a one-line bank summary (noting when a `2/2` Slot 1 rotates out tonight) and an inline `❓ Power-ups (N/2)` button that opens the HUD directly. Public outcomes from the menu are posted as new channel messages (not replies); `/power use` posts public outcomes as a public reply.
 
 ---
 

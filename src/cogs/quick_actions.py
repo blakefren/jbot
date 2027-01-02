@@ -54,7 +54,12 @@ class AnswerModal(discord.ui.Modal):
             guess,
             interaction.user.mention,
         )
-        await interaction.followup.send(outcome.private_message, ephemeral=True)
+        followup_kwargs: dict = {"ephemeral": True}
+        if outcome.has_powerups:
+            view = build_post_guess_powerup_view(self.bot, interaction.user.id)
+            if view is not None:
+                followup_kwargs["view"] = view
+        await interaction.followup.send(outcome.private_message, **followup_kwargs)
         if outcome.public_message and interaction.channel:
             await interaction.channel.send(outcome.public_message)
 
@@ -694,6 +699,39 @@ async def _send_powerup_hub(bot, interaction: discord.Interaction) -> None:
         await interaction.response.send_message(content, ephemeral=True)
         return
     await interaction.response.send_message(content, view=view, ephemeral=True)
+
+
+class PostGuessPowerUpView(discord.ui.View):
+    """Ephemeral shortcut button attached to guess replies when holding items."""
+
+    def __init__(self, bot, player_id: str):
+        super().__init__(timeout=POWERUP_MENU_TIMEOUT)
+        self.bot = bot
+        self.player_id = str(player_id)
+        manager = _powerup_manager(bot)
+        bank = manager.get_player_bank(self.player_id) if manager else []
+        capacity = manager.reducer.item_bank_capacity if manager else 2
+        emoji = manager.emoji_item_box if manager else "❓"
+        self.open_button.label = f"{emoji} Power-ups ({len(bank)}/{capacity})"
+
+    @discord.ui.button(
+        label="❓ Power-ups",
+        style=discord.ButtonStyle.secondary,
+        custom_id="guess:powerups",
+    )
+    async def open_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        """Open the private Power-ups HUD."""
+        await _send_powerup_hub(self.bot, interaction)
+
+
+def build_post_guess_powerup_view(bot, player_id) -> PostGuessPowerUpView | None:
+    """Return a shortcut view when the player holds >= 1 power-up, else None."""
+    manager = _powerup_manager(bot)
+    if manager is None or not manager.get_player_bank(str(player_id)):
+        return None
+    return PostGuessPowerUpView(bot, str(player_id))
 
 
 async def _show_powerup_hub(

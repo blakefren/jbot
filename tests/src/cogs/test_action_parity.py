@@ -119,8 +119,10 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
         )
         return players, guesses, powerups, daily_state, alternatives, adjustments
 
-    async def _run_answer(self, use_button: bool, guess: str):
+    async def _run_answer(self, use_button: bool, guess: str, bank=None):
         db, data_manager, player_manager, game = self._make_stack()
+        if bank:
+            player_manager.set_item_bank("202", list(bank))
         bot = SimpleNamespace(game=game)
         try:
             if use_button:
@@ -130,6 +132,10 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                 await modal.on_submit(interaction)
                 private = [
                     call.args[0] for call in interaction.followup.send.call_args_list
+                ]
+                has_views = [
+                    "view" in call.kwargs
+                    for call in interaction.followup.send.call_args_list
                 ]
                 public = [
                     call.args[0] for call in interaction.channel.send.call_args_list
@@ -149,11 +155,16 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
                     call.args[0]
                     for call in ctx.interaction.followup.send.call_args_list
                 ]
+                has_views = [
+                    "view" in call.kwargs
+                    for call in ctx.interaction.followup.send.call_args_list
+                ]
                 public = [call.args[0] for call in ctx.channel.send.call_args_list]
                 ctx.interaction.response.defer.assert_awaited_once_with(ephemeral=True)
 
             return (
                 private,
+                has_views,
                 public,
                 self._game_snapshot(data_manager, player_manager, game),
             )
@@ -161,11 +172,17 @@ class TestCommandAndButtonParity(unittest.IsolatedAsyncioTestCase):
             db.close()
 
     async def test_answer_slash_and_modal_have_matching_outcomes(self):
-        for guess in ("wrong", "4"):
-            with self.subTest(guess=guess):
-                slash = await self._run_answer(False, guess)
-                button = await self._run_answer(True, guess)
+        for guess, bank in (
+            ("wrong", None),
+            ("4", None),
+            ("wrong", ["steal", "boost"]),
+            ("4", ["boost"]),
+        ):
+            with self.subTest(guess=guess, bank=bank):
+                slash = await self._run_answer(False, guess, bank=bank)
+                button = await self._run_answer(True, guess, bank=bank)
                 self.assertEqual(button, slash)
+                self.assertEqual(slash[1], [bool(bank)])
 
     async def _run_rest(self, route: str):
         db, data_manager, player_manager, game = self._make_stack()
