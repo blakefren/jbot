@@ -586,6 +586,95 @@ class TestPowerUpManager(unittest.TestCase):
         self.assertEqual(settlement.granted_items["p1"], "freebie")
         self.assertEqual(settlement.granted_items["p2"], "boost")
 
+    def test_settle_mystery_boxes_ranks_only_todays_participants(self):
+        cfg = make_config(
+            seasons_enabled=True,
+            item_weights_front="100,0,0,0,0,0,0",  # freebie
+            item_weights_mid="0,100,0,0,0,0,0",  # shield
+            item_weights_back="0,0,0,0,100,0,0",  # boost
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        today = self.stack.data_manager.get_today()
+        season_id = self.stack.data_manager.create_season(
+            "Test Season",
+            today.isoformat(),
+            today.isoformat(),
+        )
+        # 6 season players exist, including 3 absent bottom-of-table casuals
+        # (c1..c3) who would push p3 into Mid (r=2/5=0.40) if ranked over all
+        # season_scores rows instead of today's participants (p1, p2, p3 -> r=1.0).
+        for idx in range(1, 4):
+            cid = f"c{idx}"
+            self.stack.player_manager.get_or_create_player(cid, f"Casual{idx}")
+            self.stack.data_manager.initialize_player_season_score(cid, season_id)
+            self.stack.data_manager.update_season_score(cid, season_id, points=10 * idx)
+        for pid, pts in (("p1", 500), ("p2", 300), ("p3", 100)):
+            self.stack.data_manager.initialize_player_season_score(pid, season_id)
+            self.stack.data_manager.update_season_score(pid, season_id, points=pts)
+            pm.daily_state[pid] = DailyPlayerState(is_correct=True, guesses_count=1)
+
+        settlement = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(settlement.granted_items["p1"], "freebie")
+        self.assertEqual(settlement.granted_items["p2"], "shield")
+        self.assertEqual(settlement.granted_items["p3"], "boost")
+
+    def test_rest_rank_fraction_excludes_inactive_season_anchors(self):
+        cfg = make_config(
+            seasons_enabled=True,
+            rest_multiplier=0.1,
+            rest_multiplier_bottom=0.5,
+            item_bank_inactive_days=3,
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        today = self.stack.data_manager.get_today()
+        season_id = self.stack.data_manager.create_season(
+            "Test Season",
+            today.isoformat(),
+            today.isoformat(),
+        )
+        # Seed 3 inactive low-score season players from >3 days ago.
+        for idx in range(1, 4):
+            cid = f"c{idx}"
+            self.stack.player_manager.get_or_create_player(cid, f"Casual{idx}")
+            self.stack.data_manager.initialize_player_season_score(cid, season_id)
+            self.stack.data_manager.update_season_score(cid, season_id, points=10 * idx)
+            self.stack.data_manager.log_player_guess(cid, cid, self.qid, "old", False)
+            self.stack.db.execute_update(
+                "UPDATE guesses SET guessed_at = datetime('now', '-6 days') "
+                "WHERE player_id = ?",
+                (cid,),
+            )
+
+        for pid, pts in (("p1", 500), ("p2", 300), ("p3", 100)):
+            self.stack.data_manager.initialize_player_season_score(pid, season_id)
+            self.stack.data_manager.update_season_score(pid, season_id, points=pts)
+
+        # p1, p2, and p3 were all active recently; none have acted yet today.
+        for pid, name in (("p1", "Alice"), ("p2", "Bob"), ("p3", "Carol")):
+            self.stack.data_manager.log_player_guess(pid, name, self.qid, "x", False)
+        self.stack.db.execute_update(
+            "UPDATE guesses SET guessed_at = datetime('now', '-1 day') "
+            "WHERE player_id IN ('p1', 'p2', 'p3')"
+        )
+
+        # Among active cohort {p1: 500, p2: 300, p3: 100}, p3 is last (r=1.0 -> +0.5),
+        # whereas p2 resting would be middle (r=0.5 -> +0.3).
+        self.assertAlmostEqual(pm._rest_rank_fraction("p3"), 1.0)
+        self.assertAlmostEqual(pm._rest_rank_fraction("p2"), 0.5)
+        self.assertAlmostEqual(pm._rest_rank_fraction("p1"), 0.0)
+        pm.rest("p3", self.qid, "4")
+        self.assertAlmostEqual(
+            self.stack.data_manager.get_pending_multiplier("p3"), 0.5
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

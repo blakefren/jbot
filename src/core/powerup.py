@@ -520,32 +520,67 @@ class PowerUpManager(BaseManager):
         self._adopt_daily_state(result.daily_state)
         return result.transition
 
-    def _rest_rank_fraction(self, player_id: str) -> float:
-        """Return 0.0 (1st) to 1.0 (last) for the player's current standing."""
-        scores = None
-        absent_score = 0
+    def _active_participant_scores(
+        self,
+        all_players: dict | None = None,
+        include_ids: set[str] | None = None,
+    ) -> dict[str, int]:
+        """Return standings scores scoped to active participants.
+
+        Uses current-season points when seasons are enabled with an active
+        season (otherwise lifetime scores), narrowed to players who participated
+        today or within ``item_bank_inactive_days`` days (plus ``include_ids``).
+        Falls back to the full season/all-time table only when <= 1 active
+        player exists (e.g. the very first action of a new season).
+        """
+        included = {str(pid) for pid in (include_ids or ())}
+        base_scores: dict[str, int] | None = None
+        default_scores: dict[str, int] = {}
+
         if self.config.is_seasons_enabled():
             season = self.data_manager.get_current_season()
             if season:
                 season_scores = self.data_manager.get_season_scores(
-                    season.season_id, limit=1000
+                    season.season_id, limit=10000
                 )
                 if season_scores:
-                    scores = {str(s.player_id): s.points for s in season_scores}
-        if scores is None:
-            scores = {
-                str(row["id"]): row["score"]
-                for row in self.data_manager.get_player_scores()
-            }
-            player = self.player_manager.get_player(player_id)
-            absent_score = player.score if player else 0
+                    base_scores = {str(s.player_id): s.points for s in season_scores}
 
-        player_id = str(player_id)
-        own_score = scores.setdefault(player_id, absent_score)
-        if len(scores) <= 1:
-            return 0.0
-        rank = 1 + sum(1 for score in scores.values() if score > own_score)
-        return (rank - 1) / (len(scores) - 1)
+        if base_scores is None:
+            if all_players is not None:
+                base_scores = {str(pid): p.score for pid, p in all_players.items()}
+            else:
+                base_scores = {
+                    str(row["id"]): row["score"]
+                    for row in self.data_manager.get_player_scores()
+                }
+            for pid in included:
+                if pid not in base_scores:
+                    player = (
+                        all_players.get(pid)
+                        if all_players is not None
+                        else self.player_manager.get_player(pid)
+                    )
+                    default_scores[pid] = player.score if player else 0
+
+        for pid in included:
+            base_scores.setdefault(pid, default_scores.get(pid, 0))
+
+        active_ids = self._today_participant_ids() | included
+        if self.item_bank_inactive_days > 0:
+            active_ids |= self.data_manager.get_recent_active_player_ids(
+                days=self.item_bank_inactive_days
+            )
+        filtered = {pid: base_scores[pid] for pid in active_ids if pid in base_scores}
+        if len(filtered) > 1:
+            return filtered
+        return base_scores
+
+    def _rest_rank_fraction(self, player_id: str) -> float:
+        """Return 0.0 (1st) to 1.0 (last) for the player's active-pool standing."""
+        pid = str(player_id)
+        scores = self._active_participant_scores(include_ids={pid})
+        return DailyGameReducer.compute_rank_fractions(scores).get(pid, 0.0)
 
     def reduce_end_of_day(
         self,
@@ -961,30 +996,25 @@ class PowerUpManager(BaseManager):
             str(pid) for pid, bank in banks.items() if bank and str(pid) not in active
         }
 
-    def _mystery_box_standings_scores(
+    def _participant_standings_scores(
         self,
+        participant_ids: set[str],
         all_players: dict,
-        include_ids: set[str] | None = None,
     ) -> dict[str, int]:
-        """Return standings scores for Mystery Box tier ranking.
+        """Return standings scores scoped strictly to ``participant_ids``.
 
-        When seasons are enabled with an active season, only players active in
-        the current season (rows in ``season_scores``) plus ``include_ids``
-        (today's participants or explicit admin roll targets) are ranked, so
-        dormant accounts with no season activity don't inflate the denominator
-        and push active trailing players out of the Back tier.
+        Ranking Mystery Box tiers over today's participants prevents absent
+        casual or dormant accounts from anchoring the bottom of the table and
+        compressing active trailing players out of the Back tier. When at most
+        one player participated today, falls back to the active-participant
+        cohort so a lone trailing participant isn't forced to ``r = 0.0``.
         """
-        if self.config.is_seasons_enabled():
-            season = self.data_manager.get_current_season()
-            if season:
-                season_scores = self.data_manager.get_season_scores(
-                    season.season_id, limit=10000
-                )
-                score_map = {str(s.player_id): s.points for s in season_scores}
-                for pid in include_ids or ():
-                    score_map.setdefault(str(pid), 0)
-                return score_map
-        return {str(pid): p.score for pid, p in all_players.items()}
+        if len(participant_ids) <= 1:
+            return self._active_participant_scores(
+                all_players, include_ids=participant_ids
+            )
+        standings = self._standings_scores(all_players)
+        return {str(pid): standings.get(str(pid), 0) for pid in participant_ids}
 
     def settle_mystery_boxes(
         self,
@@ -995,8 +1025,8 @@ class PowerUpManager(BaseManager):
         """Persist the 8:00 PM 3-step Mystery Box settlement inside the caller's tx."""
         all_players = self.player_manager.get_all_players()
         banks = self.data_manager.get_all_item_banks()
-        scores = self._mystery_box_standings_scores(
-            all_players, include_ids=self._today_participant_ids()
+        scores = self._participant_standings_scores(
+            self._today_participant_ids(), all_players
         )
         already_granted = self.data_manager.get_item_grant_user_ids(daily_question_id)
         inactive_ids = self._inactive_bank_holder_ids(banks)
@@ -1158,7 +1188,11 @@ class PowerUpManager(BaseManager):
         banks = resolved["banks"]
         inactive_ids = resolved["inactive_ids"]
         already_granted = resolved["already_granted"]
-        scores = self._mystery_box_standings_scores(all_players, include_ids=target_ids)
+        scores = (
+            self._active_participant_scores(all_players, include_ids=target_ids)
+            if player_id is not None
+            else self._participant_standings_scores(target_ids, all_players)
+        )
         synthetic_state = {pid: DailyPlayerState(guesses_count=1) for pid in target_ids}
 
         settlement = self.reducer.settle_mystery_boxes(

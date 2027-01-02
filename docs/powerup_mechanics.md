@@ -165,7 +165,7 @@ Players with an `item_grant:<item>` row for the question are skipped entirely, s
 
 ### Drop weights
 
-Rank fraction `r = (rank - 1) / (players - 1)` from standings scores (active-season players from `season_scores` plus today's participants when seasons are enabled, excluding dormant accounts with no season activity, or all-time scores when seasons are disabled; ties share the better rank). `0.0` is 1st, `1.0` is last.
+Rank fraction `r = (rank - 1) / (players - 1)` is computed over **today's participants** ordered by their standings scores (season points when seasons are enabled with an active season, or all-time scores when seasons are disabled; ties share the better rank), so absent casual or dormant accounts never compress active trailing players out of the Back tier. `0.0` is 1st, `1.0` is last.
 
 | Item | Front (`r <= 0.25`) | Mid (`0.25 < r < 0.70`) | Back (`r >= 0.70`) |
 |---|---|---|---|
@@ -199,7 +199,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 ### Behavior
 
 1. The player's streak is **frozen** — neither incremented nor reset.
-2. The **pending rest multiplier** is incremented by a rank-scaled amount: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in `(rank - 1) / (players - 1)`. Equal values disable scaling. Rank is sampled at rest time from season scores (seasons enabled with an active season) or all-time scores; ties share the better rank. Multiple rests stack additively.
+2. The **pending rest multiplier** is incremented by a rank-scaled amount: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in `(rank - 1) / (players - 1)`. Equal values disable scaling. Rank is sampled at rest time over active participants (today's participants plus players active within `JBOT_ITEM_BANK_INACTIVE_DAYS` days, falling back to the full season or all-time table only on the very first action of a season) using season scores when an active season exists or all-time scores otherwise; ties share the better rank. Multiple rests stack additively.
 3. On the player's next correct answer, the rest bonus is `round(ordinary_points × pending_multiplier)`; the multiplier then resets to 0.0. The rest bonus is never stolen.
 4. Any **pending incoming attack** whiffs, with a public `💨` announcement. The attacker's item stays spent.
 5. Resting counts as participation: the player rolls a Mystery Box at end of day.

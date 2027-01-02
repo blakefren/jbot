@@ -138,7 +138,7 @@ See [powerup_mechanics.md](powerup_mechanics.md) for the full behavior specifica
 
 ### ❓ Mystery Boxes
 
-Every player who participated today (solved, guessed, or rested) rolls one Mystery Box at end-of-day settlement. Drop odds are weighted by standings rank (`JBOT_ITEM_WEIGHTS_FRONT_CSV`, `_MID_CSV`, `_BACK_CSV`), and at most one 👑 Heist may exist across all banks. Drops are private; players discover them in the ❓ Power-ups menu.
+Every player who participated today (solved, guessed, or rested) rolls one Mystery Box at end-of-day settlement. Drop odds are weighted by each participant's standings rank among today's participants (`JBOT_ITEM_WEIGHTS_FRONT_CSV`, `_MID_CSV`, `_BACK_CSV`), and at most one 👑 Heist may exist across all banks. Drops are private; players discover them in the ❓ Power-ups menu.
 
 ### The 7 items
 
@@ -152,7 +152,7 @@ Defense ordering: `Pickpocket / Steal < Shield < Heist < Superboost`. Because th
 
 ### 😴 Rest
 
-Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your daily points on your next correct answer, then reset. Today's answer is privately revealed to you.
+Skip today without losing your streak. Your streak is frozen — neither incremented nor reset. The pending rest multiplier is incremented by an amount that scales with the player's rank among active participants when they rest: `JBOT_REST_MULTIPLIER` (default 0.1) for 1st place up to `JBOT_REST_MULTIPLIER_BOTTOM` (default 0.5) for last place, linear in between (equal values disable scaling). Rank uses season score when a season is active, otherwise all-time score. Multiple consecutive rests stack additively. The accumulated multiplier is applied to your daily points on your next correct answer, then reset. Today's answer is privately revealed to you.
 
 Rest also makes you untargetable: any pending attack against you whiffs (publicly), and new attacks can't target you. Resting still counts as participation, so resters earn a Mystery Box.
 

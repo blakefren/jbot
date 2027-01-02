@@ -890,8 +890,15 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             day_events.extend(strat.decide_attack(pid, game_state))
 
         question_answers = ["answer"]
+        active_rest_pids = [
+            pid
+            for pid in playable_ids
+            if pid in active_ids
+            or pid in game_state.guess_events
+            or pid in game_state.rest_times
+        ] or playable_ids
         rest_fractions = rest_rank_fractions(
-            {pid: players[pid].score for pid in playable_ids}
+            {pid: players[pid].score for pid in active_rest_pids}
         )
 
         simulator = DailyGameSimulator(
@@ -956,8 +963,14 @@ def run_simulation(return_data=False, seed=None, on_day_complete=None, days=None
             elif p.pending_rest_multiplier > 0.0:
                 p.pending_rest_multiplier = 0.0
 
-        # 8:00 PM 3-step Mystery Box settlement for playable pool only.
-        standings_scores = {pid: players[pid].score for pid in playable_ids}
+        # 8:00 PM 3-step Mystery Box settlement ranked over today's participants.
+        today_participant_pids = [
+            pid
+            for pid in playable_ids
+            if pid in simulator.daily_state
+            and REDUCER.has_acted_today(simulator.daily_state[pid])
+        ]
+        standings_scores = {pid: players[pid].score for pid in today_participant_pids}
         eod_rank_fractions = REDUCER.compute_rank_fractions(standings_scores)
         settlement = REDUCER.settle_mystery_boxes(
             item_banks={pid: players[pid].item_bank for pid in playable_ids},
