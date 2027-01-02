@@ -552,10 +552,12 @@ class DailyGameReducer:
         already_granted: AbstractSet[str] | Mapping[str, str] = (),
         rng=None,
         inactive_ids: AbstractSet[str] = (),
+        expire_unacted_heist: bool = True,
     ) -> MysteryBoxSettlement:
         """Run the deterministic 3-step 8:00 PM Mystery Box bank settlement.
 
-        Step 1: Clear broken-streak (💔) and inactive banks to [].
+        Step 1: Clear broken-streak (💔) and inactive banks to [], and strip
+                'heist' from any player who missed today with no participation.
         Step 2: Slide full (>= capacity) participant queues off the front.
         Step 3: Roll 1 Mystery Box per active participant bottom-up, enforcing
                 at most 1 'heist' across all banks.
@@ -570,17 +572,30 @@ class DailyGameReducer:
         reset_ids = {str(uid) for uid in streak_resets}
         inactive_set = {str(uid) for uid in inactive_ids}
         skip_ids = {str(uid) for uid in already_granted}
+        acted_today_ids = {
+            str(pid) for pid, st in daily_state.items() if self.has_acted_today(st)
+        }
         cleared_banks: list[str] = []
         rotated_out: dict[str, str] = {}
         granted_items: dict[str, str] = {}
 
-        # Step 1: Clear broken-streak and inactive banks (preventing dormant accounts holding Heist).
+        # Step 1: Clear broken-streak and inactive banks, and reclaim Heist after
+        # 1 missed day with no participation (leaving non-Heist items intact).
         for pid in sorted(reset_ids | inactive_set):
             if pid in skip_ids:
                 continue
             if banks.get(pid):
                 cleared_banks.append(pid)
             banks[pid] = []
+
+        if expire_unacted_heist:
+            for pid in sorted(banks.keys()):
+                if pid in skip_ids or pid in acted_today_ids:
+                    continue
+                if "heist" in banks[pid]:
+                    banks[pid] = [item for item in banks[pid] if item != "heist"]
+                    if pid not in cleared_banks:
+                        cleared_banks.append(pid)
 
         # Determine active participants eligible for tonight's roll.
         eligible_universe = (
@@ -589,11 +604,11 @@ class DailyGameReducer:
             else None
         )
         participants = [
-            str(pid)
-            for pid, st in daily_state.items()
-            if str(pid) not in skip_ids
-            and (eligible_universe is None or str(pid) in eligible_universe)
-            and self.has_acted_today(st)
+            str(raw_pid)
+            for raw_pid in daily_state.keys()
+            if str(raw_pid) in acted_today_ids
+            and str(raw_pid) not in skip_ids
+            and (eligible_universe is None or str(raw_pid) in eligible_universe)
         ]
 
         if self.item_bank_capacity <= 0:

@@ -1203,6 +1203,7 @@ class PowerUpManager(BaseManager):
             standings_scores=scores,
             already_granted=already_granted,
             rng=rng,
+            expire_unacted_heist=False,
         )
 
         if settlement.granted_items or settlement.cleared_banks:

@@ -580,6 +580,55 @@ class TestMysteryBoxReducer(unittest.TestCase):
         self.assertEqual(settlement.granted_items["trailer"], "heist")
         self.assertEqual(settlement.item_banks["trailer"], ["heist"])
 
+    def test_settle_mystery_boxes_clears_only_heist_after_one_missed_day(self):
+        cfg = make_config(
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+        )
+        reducer = DailyGameReducer(cfg)
+        standings = {"leader": 400, "trailer": 100}
+        # casual_combo missed 1 day (not in streak_resets or inactive_ids) holding
+        # ["boost", "heist"]; only "heist" is stripped while "boost" remains.
+        # active_holder played today holding ["heist"]; keeps it when Heist is
+        # already held (tested separately below).
+        settlement = reducer.settle_mystery_boxes(
+            item_banks={
+                "casual_combo": ["boost", "heist"],
+                "grace_shield": ["shield"],
+            },
+            daily_state={
+                "leader": DailyPlayerState(is_correct=True),
+                "trailer": DailyPlayerState(guesses_count=1),
+            },
+            standings_scores=standings,
+        )
+
+        self.assertEqual(settlement.item_banks["casual_combo"], ["boost"])
+        self.assertIn("casual_combo", settlement.cleared_banks)
+        self.assertEqual(settlement.item_banks["grace_shield"], ["shield"])
+        self.assertNotIn("grace_shield", settlement.cleared_banks)
+        # Heist freed in Step 1 is immediately available for trailer in Step 3.
+        self.assertEqual(settlement.granted_items["trailer"], "heist")
+        self.assertEqual(settlement.item_banks["trailer"], ["heist"])
+
+        # An active participant holding Heist in Slot 1 keeps it across tonight's roll
+        # while Heist weight zeroes out and normalizes to remaining Back weights.
+        reducer_with_fallback = DailyGameReducer(
+            make_config(
+                item_weights_front="100,0,0,0,0,0,0",
+                item_weights_back="0,0,0,0,50,50,0",
+            )
+        )
+        settlement_active = reducer_with_fallback.settle_mystery_boxes(
+            item_banks={"trailer": ["heist"]},
+            daily_state={
+                "leader": DailyPlayerState(is_correct=True),
+                "trailer": DailyPlayerState(is_resting=True),
+            },
+            standings_scores=standings,
+        )
+        self.assertEqual(settlement_active.item_banks["trailer"], ["heist", "boost"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -675,6 +675,48 @@ class TestPowerUpManager(unittest.TestCase):
             self.stack.data_manager.get_pending_multiplier("p3"), 0.5
         )
 
+    def test_heist_expires_after_one_missed_day_at_eod_but_not_midday_admin_roll(self):
+        cfg = make_config(
+            item_weights_front="100,0,0,0,0,0,0",
+            item_weights_mid="0,100,0,0,0,0,0",
+            item_weights_back="0,0,0,0,0,100,0",
+            item_bank_inactive_days=3,
+        )
+        pm = PowerUpManager(
+            self.stack.player_manager, self.stack.data_manager, config=cfg
+        )
+        # p2 was active yesterday (within 3-day window, 0 streak) holding
+        # ["boost", "heist"], and hasn't acted yet today.
+        self.stack.player_manager.set_streak("p2", 0)
+        self.stack.player_manager.set_item_bank("p2", ["boost", "heist"])
+        self.stack.data_manager.log_player_guess("p2", "Bob", self.qid, "x", False)
+        self.stack.db.execute_update(
+            "UPDATE guesses SET guessed_at = datetime('now', '-1 day') "
+            "WHERE player_id = 'p2'"
+        )
+
+        # Mid-day out-of-band admin roll for p1 (force=True) must NOT strip p2's Heist.
+        pm.roll_powerups(
+            player_id="p1",
+            daily_question_id=self.qid,
+            force=True,
+            rng=random.Random(1),
+        )
+        self.assertEqual(pm.get_player_bank("p2"), ["boost", "heist"])
+
+        # At 8 PM EOD settlement, p1 and p3 played today while p2 missed today:
+        # p2 loses only "heist" (keeping "boost"), freeing "heist" for p3.
+        pm.daily_state["p1"] = DailyPlayerState(is_correct=True, guesses_count=1)
+        pm.daily_state["p3"] = DailyPlayerState(guesses_count=1)
+        settlement = pm.settle_mystery_boxes(
+            streak_resets={},
+            daily_question_id=self.qid,
+            rng=random.Random(1),
+        )
+        self.assertEqual(pm.get_player_bank("p2"), ["boost"])
+        self.assertEqual(settlement.granted_items["p3"], "heist")
+        self.assertEqual(pm.get_player_bank("p3"), ["heist"])
+
 
 if __name__ == "__main__":
     unittest.main()

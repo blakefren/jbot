@@ -46,7 +46,7 @@ Players have as much control as possible within each day. Guesses are unlimited 
 
 ### 6. Fresh, scarce items (no hoarding)
 
-Each player holds at most **2 items** in a FIFO queue (Active → On Deck). A new drop pushes the oldest unused item off the front, so every item gets about two days of shelf life. Banks clear when a streak breaks, after `JBOT_ITEM_BANK_INACTIVE_DAYS` (default `3`) days of inactivity, and at each season reset. This keeps casual players' banks fresh, prevents dormant accounts from sitting on a Heist, prevents stockpiling rare items for a month-end blitz, and makes "use it or lose it" a daily consideration.
+Each player holds at most **2 items** in a FIFO queue (Active → On Deck). A new drop pushes the oldest unused item off the front, so every item gets about two days of shelf life. Banks clear when a streak breaks, after `JBOT_ITEM_BANK_INACTIVE_DAYS` (default `3`) days of inactivity, and at each season reset, while an unplayed **👑 Heist** expires after a single missed day with no participation (leaving any other held item intact). This keeps casual players' banks fresh, prevents idle accounts from sitting on the server's sole Heist, prevents stockpiling rare items for a month-end blitz, and makes "use it or lose it" a daily consideration.
 
 ### 7. No timing manipulation (Early ≡ Late)
 

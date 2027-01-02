@@ -157,7 +157,7 @@ Every player who participated today (`DailyGameReducer.has_acted_today()`: solve
 
 `PowerUpManager.settle_mystery_boxes()` runs `DailyGameReducer.settle_mystery_boxes()` inside the end-of-day transaction, after streak resets:
 
-1. **Clear broken-streak and inactive banks**: Every player in `EndOfDayTransition.streak_resets` (💔) and every non-participating player with a non-empty bank who has not submitted a guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`) has `item_bank` cleared to `[]`.
+1. **Clear broken-streak, inactive, and unplayed-Heist banks**: Every player in `EndOfDayTransition.streak_resets` (💔) and every non-participating player with a non-empty bank who has not submitted a guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`) has `item_bank` cleared to `[]`. In addition, any player who did not participate today has `heist` removed from their bank (leaving any non-`heist` item intact), immediately freeing `heist` back into tonight's pool after a single missed day.
 2. **Slide full participant queues**: Every participant at `len(item_bank) >= JBOT_ITEM_BANK_CAPACITY` pops `item_bank[0]` *before* any rolls (immediately freeing a Slot-1 Heist back into the pool).
 3. **Roll bottom-up**: Participants roll from lowest to highest standings score (ties by `player_id`) and append the item. Before each roll, if any bank holds `heist`, Heist's weight is zeroed and the remaining weights normalize.
 
@@ -181,7 +181,8 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 ### Bank lifecycle
 
-- **Inactivity expiry**: Players with a non-empty bank who have had no guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`; `0` disables) have their bank cleared to `[]` at end-of-day settlement (and before admin rolls), freeing a held 👑 Heist even if their streak was already `0`.
+- **Heist 1-day miss expiry**: Any holder who does not participate in a day's round loses `heist` specifically at end-of-day settlement (other held items are unaffected), so a `0`-streak or grace-day miss never locks up the server's sole 👑 Heist overnight.
+- **Inactivity expiry**: Players with a non-empty bank who have had no guess or non-grant power-up in the last `JBOT_ITEM_BANK_INACTIVE_DAYS` days (default `3`; `0` disables) have their entire bank cleared to `[]` at end-of-day settlement (and before admin rolls).
 - **Season rollover**: `DataManager.reset_all_player_season_scores()` resets every bank to `[]`. Day 1 is a pure trivia qualifying round; the first rolls happen at the end of Day 1.
 - **Question skip**: The morning snapshot in `daily_player_states.item_bank` is restored by `DataManager.rollback_question_day()`, undoing every use/discard on the skipped question.
 - **Discard**: Pops Slot 1 with zero points and no replacement; logs `discard:<item>`; private confirmation only.
@@ -245,7 +246,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 - **Targeting**: Auto-locks onto the available leader (standings score, then longer streak, then `player_id`), falling through to the next if #1 is resting, the attacker, or already attacked. The confirmation prompt names the resolved target; the target is re-resolved at fire time.
 - **Effect**: `JBOT_HEIST_RATIO` (default `30%`). **Pierces Shield**; only Superboost (or Rest) stops it.
-- **Scarcity**: At most one Heist across all banks (enforced at roll time).
+- **Scarcity**: At most one Heist across all banks (enforced at roll time, and reclaimed at end-of-day settlement if its holder did not participate that day).
 
 ### 🚀 Boost (`boost`)
 
