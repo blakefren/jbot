@@ -171,20 +171,35 @@ class GameState:
     def pick_pickpocket_target(
         self, attacker_id: str, at: datetime.datetime
     ) -> str | None:
-        """Random eligible active playable player (falls back to all eligible)."""
-        active_pool = [
-            pid
-            for pid in self.active_playable_ids
-            if self.is_eligible_target(attacker_id, pid, at)
-        ]
-        if active_pool:
-            return random.choice(active_pool)
-        all_pool = [
+        """Standings-weighted random eligible target, preferring today's participants."""
+        acted_pool = [
             pid
             for pid in self.playable_ids
-            if self.is_eligible_target(attacker_id, pid, at)
+            if pid in self.guess_events
+            and self.guess_events[pid].timestamp <= at
+            and self.is_eligible_target(attacker_id, pid, at)
         ]
-        return random.choice(all_pool) if all_pool else None
+        if acted_pool:
+            pool = acted_pool
+        else:
+            active_pool = [
+                pid
+                for pid in self.active_playable_ids
+                if self.is_eligible_target(attacker_id, pid, at)
+            ]
+            pool = (
+                active_pool
+                if active_pool
+                else [
+                    pid
+                    for pid in self.playable_ids
+                    if self.is_eligible_target(attacker_id, pid, at)
+                ]
+            )
+        if not pool:
+            return None
+        weights = [max(1, self.players[pid].score) for pid in pool]
+        return random.choices(pool, weights=weights, k=1)[0]
 
     def claim_target(self, target_id: str) -> None:
         self.claimed_targets.add(target_id)

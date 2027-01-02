@@ -29,7 +29,7 @@ def make_config(
     heist_ratio=0.30,
     boost_multiplier=0.25,
     superboost_multiplier=0.35,
-    item_weights_front="45,40,15,0,0,0,0",
+    item_weights_front="45,30,25,0,0,0,0",
     item_weights_mid="10,20,25,25,15,0,5",
     item_weights_back="0,5,10,25,25,20,15",
 ):

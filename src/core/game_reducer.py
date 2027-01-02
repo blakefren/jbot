@@ -24,7 +24,7 @@ ATTACK_ITEMS = frozenset({"pickpocket", "steal", "heist"})
 DERIVED_EVENT_TYPES = frozenset(
     {"rest_wakeup", "crowd_wisdom", "insure_bonus", "shield_bonus", "freebie_bonus"}
 )
-DEFAULT_ITEM_WEIGHTS_FRONT: tuple[float, ...] = (45.0, 40.0, 15.0, 0.0, 0.0, 0.0, 0.0)
+DEFAULT_ITEM_WEIGHTS_FRONT: tuple[float, ...] = (45.0, 30.0, 25.0, 0.0, 0.0, 0.0, 0.0)
 DEFAULT_ITEM_WEIGHTS_MID: tuple[float, ...] = (10.0, 20.0, 25.0, 25.0, 15.0, 0.0, 5.0)
 DEFAULT_ITEM_WEIGHTS_BACK: tuple[float, ...] = (0.0, 5.0, 10.0, 25.0, 25.0, 20.0, 15.0)
 
@@ -769,23 +769,35 @@ class DailyGameReducer:
         attacker_id: str,
         candidate_ids: Iterable[str],
         active_ids: AbstractSet[str] | None = None,
+        scores: Mapping[str, int] | None = None,
         rng=None,
     ) -> str | None:
-        """Choose a random eligible player, preferring active/acted-today players."""
+        """Choose a standings-weighted random eligible player.
+
+        Prefers players who acted today, falling back to recent-active players
+        (``active_ids``) and then all eligible players. When ``scores`` is
+        supplied, candidates are weighted by ``max(1, score)`` so random steals
+        trend upward toward active contenders.
+        """
         eligible = self.eligible_attack_targets(daily_state, attacker_id, candidate_ids)
         if not eligible:
             return None
         acted_today = {
             str(pid) for pid, st in daily_state.items() if self.has_acted_today(st)
         }
-        active_set = (
-            {str(pid) for pid in active_ids} if active_ids is not None else set()
-        )
-        active_pool = [
-            pid for pid in eligible if pid in active_set or pid in acted_today
-        ]
-        pool = active_pool if active_pool else eligible
+        acted_pool = [pid for pid in eligible if pid in acted_today]
+        if acted_pool:
+            pool = acted_pool
+        else:
+            active_set = (
+                {str(pid) for pid in active_ids} if active_ids is not None else set()
+            )
+            active_pool = [pid for pid in eligible if pid in active_set]
+            pool = active_pool if active_pool else eligible
         chooser = rng if rng is not None else random
+        if scores is not None:
+            weights = [max(1, int(scores.get(pid, 0))) for pid in pool]
+            return chooser.choices(pool, weights=weights, k=1)[0]
         return chooser.choice(pool)
 
     @staticmethod

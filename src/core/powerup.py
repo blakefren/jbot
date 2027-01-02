@@ -735,11 +735,13 @@ class PowerUpManager(BaseManager):
         elif item == "pickpocket":
             all_players = self.player_manager.get_all_players()
             active_ids = self.data_manager.get_recent_active_player_ids(days=3)
+            scores = self._standings_scores(all_players)
             resolved_target_id = self.reducer.pick_pickpocket_target(
                 self.daily_state,
                 pid,
                 all_players.keys(),
                 active_ids=active_ids,
+                scores=scores,
                 rng=rng,
             )
             if not resolved_target_id:

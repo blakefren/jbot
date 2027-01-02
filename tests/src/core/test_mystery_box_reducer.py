@@ -414,27 +414,70 @@ class TestMysteryBoxReducer(unittest.TestCase):
             self.reducer.resolve_heist_target(st, "other", players), "tie_low_a"
         )
 
-    def test_pick_pickpocket_target_prefers_active_then_falls_back(self):
+    def test_pick_pickpocket_target_prefers_acted_today_then_active_and_weights_by_score(
+        self,
+    ):
         rng = random.Random(7)
-        # Active pool restricts choice to active/acted-today players
+        # Tier 1: acted-today beats 3-day-active non-participants and dormant players.
         target = self.reducer.pick_pickpocket_target(
             daily_state={"p2": DailyPlayerState(guesses_count=1)},
             attacker_id="p1",
-            candidate_ids=["p1", "p2", "p3_dormant"],
-            active_ids=set(),
+            candidate_ids=["p1", "p2", "p3_recent_only", "p4_dormant"],
+            active_ids={"p3_recent_only"},
+            scores={"p2": 50, "p3_recent_only": 9999, "p4_dormant": 9999},
             rng=rng,
         )
         self.assertEqual(target, "p2")
 
-        # Falls back to eligible dormant players when no active player is available
+        # Tier 2: when nobody else acted today, prefers 3-day-active over dormant.
+        recent_target = self.reducer.pick_pickpocket_target(
+            daily_state={},
+            attacker_id="p1",
+            candidate_ids=["p1", "p3_recent_only", "p4_dormant"],
+            active_ids={"p3_recent_only"},
+            scores={"p3_recent_only": 100, "p4_dormant": 9999},
+            rng=rng,
+        )
+        self.assertEqual(recent_target, "p3_recent_only")
+
+        # Tier 3: falls back to eligible dormant players when no active player exists.
         fallback = self.reducer.pick_pickpocket_target(
             daily_state={},
             attacker_id="p1",
-            candidate_ids=["p1", "p3_dormant"],
+            candidate_ids=["p1", "p4_dormant"],
             active_ids=set(),
             rng=rng,
         )
-        self.assertEqual(fallback, "p3_dormant")
+        self.assertEqual(fallback, "p4_dormant")
+
+        # Standings-score weighting: 900-pt leader is picked ~90% over 100-pt trailer,
+        # and zero-score ties still resolve cleanly via max(1, score).
+        sample_rng = random.Random(123)
+        draws = [
+            self.reducer.pick_pickpocket_target(
+                daily_state={
+                    "leader": DailyPlayerState(guesses_count=1),
+                    "trailer": DailyPlayerState(guesses_count=1),
+                },
+                attacker_id="p1",
+                candidate_ids=["p1", "leader", "trailer"],
+                scores={"leader": 900, "trailer": 100},
+                rng=sample_rng,
+            )
+            for _ in range(200)
+        ]
+        self.assertGreater(draws.count("leader"), 150)
+        zero_draw = self.reducer.pick_pickpocket_target(
+            daily_state={},
+            attacker_id="p1",
+            candidate_ids=["p1", "a", "b"],
+            scores={"a": 0, "b": 0},
+            rng=sample_rng,
+        )
+        self.assertIn(zero_draw, {"a", "b"})
+        self.assertEqual(
+            self.reducer.item_weights_front, (45.0, 30.0, 25.0, 0.0, 0.0, 0.0, 0.0)
+        )
 
     # --- 3-Step 8:00 PM Mystery Box Settlement ---
 

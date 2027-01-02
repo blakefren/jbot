@@ -170,8 +170,8 @@ Rank fraction `r = (rank - 1) / (players - 1)` is computed over **today's partic
 | Item | Front (`r <= 0.25`) | Mid (`0.25 < r < 0.70`) | Back (`r >= 0.70`) |
 |---|---|---|---|
 | 🪙 `freebie` | 45 | 10 | 0 |
-| 🛡️ `shield` | 40 | 20 | 5 |
-| 🎲 `pickpocket` | 15 | 25 | 10 |
+| 🛡️ `shield` | 30 | 20 | 5 |
+| 🎲 `pickpocket` | 25 | 25 | 10 |
 | 🥷 `steal` | 0 | 25 | 25 |
 | 🚀 `boost` | 0 | 15 | 25 |
 | 👑 `heist` | 0 | 0 | 20 (0 while any bank holds one) |
@@ -234,7 +234,7 @@ Weights come from `JBOT_ITEM_WEIGHTS_{FRONT,MID,BACK}_CSV` (order: `freebie,shie
 
 ### 🎲 Pickpocket (`pickpocket`)
 
-- **Targeting**: Random eligible player (non-self, not resting, not yet attacked today). The pool prefers players who acted today or were active in the last 3 days (`get_recent_active_player_ids(days=3)`), falling back to all eligible players.
+- **Targeting**: Standings-weighted random eligible player (non-self, not resting, not yet attacked today), weighted by `max(1, standings_score)`. The pool prioritizes players who have already acted today, falling back to players active in the last 3 days (`get_recent_active_player_ids(days=3)`) and then all eligible players.
 - **Effect**: `JBOT_PICKPOCKET_RATIO` (default `20%`) of the target's `ordinary_points`. Blocked by Shield and Superboost.
 
 ### 🥷 Steal (`steal`)
@@ -345,7 +345,7 @@ Admins can grant Mystery Boxes out of band using `/admin roll_powerups` or the *
 | `JBOT_HEIST_RATIO` | `0.30` | Share taken by Heist |
 | `JBOT_BOOST_MULTIPLIER` | `0.25` | Boost multiplier on `ordinary_points` |
 | `JBOT_SUPERBOOST_MULTIPLIER` | `0.35` | Superboost multiplier on `ordinary_points` |
-| `JBOT_ITEM_WEIGHTS_FRONT_CSV` | `45,40,15,0,0,0,0` | Front-of-pack drop weights |
+| `JBOT_ITEM_WEIGHTS_FRONT_CSV` | `45,30,25,0,0,0,0` | Front-of-pack drop weights |
 | `JBOT_ITEM_WEIGHTS_MID_CSV` | `10,20,25,25,15,0,5` | Mid-pack drop weights |
 | `JBOT_ITEM_WEIGHTS_BACK_CSV` | `0,5,10,25,25,20,15` | Back-of-pack drop weights |
 | `JBOT_EMOJI_ITEM_BOX` | `❓` | Power-ups button and HUD icon |
